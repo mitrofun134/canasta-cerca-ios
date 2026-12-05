@@ -38,7 +38,49 @@ jobs:
           for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do [ -n "${!v}" ] || miss="$miss $v"; done
           if [ -n "$miss" ]; then echo "::error title=TestFlight · секреты::нет секретов:$miss (Settings → Secrets and variables → Actions)"; exit 1; fi
           [ -n "$CANASTA_ACCESS_KEY" ] || echo "::warning title=TestFlight · ключ сайта::нет CANASTA_ACCESS_KEY — пока сайт закрыт, приложение покажет «No pudimos abrir»"
-          mkdir -p "$RUNNER_TEMP/asc" && printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          # Значения не печатаем — только их вид (длина), чтобы было понятно, что не так.
+          kid=$(printf '%s' "$ASC_KEY_ID" | tr -d '[:space:]'); iss=$(printf '%s' "$ASC_ISSUER_ID" | tr -d '[:space:]'); team=$(printf '%s' "$APPLE_TEAM_ID" | tr -d '[:space:]')
+          bad=""
+          [[ "$kid" =~ ^[A-Z0-9]{10}$ ]] || bad="$bad ASC_KEY_ID — нужен Key ID из строки ключа (10 букв и цифр), сейчас ${#kid} симв.;"
+          [[ "$iss" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]] || bad="$bad ASC_ISSUER_ID — нужен Issuer ID над таблицей ключей (вида xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx), сейчас ${#iss} симв.;"
+          [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || bad="$bad APPLE_TEAM_ID — нужен Team ID (10 букв и цифр), сейчас ${#team} симв.;"
+          if [ -n "$bad" ]; then echo "::error title=TestFlight · секреты::неверный вид:$bad"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/asc"
+          # Ключ .p8 приводим к правильному PEM: при вставке в форму переносы строк часто превращаются в пробелы или \r.
+          # Принимается: текст файла целиком, он же без переносов, base64 файла или одна строка ключа без BEGIN/END.
+          python3 - <<'PY'
+          import base64, os, re, sys
+          raw = os.environ.get("ASC_KEY_P8", "").replace("\r", "").replace("\ufeff", "")
+          pat = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(.*?)-----END [A-Z ]*PRIVATE KEY-----", re.S)
+          info = "длина %d, строк %d, BEGIN %s, END %s" % (len(raw), raw.strip().count("\n") + 1, "есть" if "BEGIN" in raw else "нет", "есть" if "END" in raw else "нет")
+          body = None
+          m = pat.search(raw)
+          if m:
+              body = re.sub(r"\s+", "", m.group(1))
+          else:
+              compact = re.sub(r"\s+", "", raw)
+              try:
+                  dec = base64.b64decode(compact, validate=True)
+                  m2 = pat.search(dec.decode("ascii", "ignore"))
+                  if m2:
+                      body = re.sub(r"\s+", "", m2.group(1))
+                  elif len(dec) > 100:
+                      body = compact
+              except Exception:
+                  pass
+          if not body:
+              print("::error title=TestFlight · ключ .p8::в секрете ASC_KEY_P8 не текст файла AuthKey_….p8 (%s). Откройте файл и вставьте его целиком, со строками -----BEGIN PRIVATE KEY----- и -----END PRIVATE KEY-----" % info)
+              sys.exit(1)
+          pem = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(body[i:i + 64] for i in range(0, len(body), 64)) + "\n-----END PRIVATE KEY-----\n"
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "asc", "AuthKey.p8"), "w") as f:
+              f.write(pem)
+          print("::notice title=TestFlight · ключ .p8::принят (%s)" % info)
+          PY
+          if ! openssl pkey -in "$RUNNER_TEMP/asc/AuthKey.p8" -noout 2>/dev/null; then
+            echo "::error title=TestFlight · ключ .p8::текст в ASC_KEY_P8 похож на ключ, но не читается — вероятно, вставлен не целиком. Вставьте файл AuthKey_….p8 заново"
+            exit 1
+          fi
+          printf '%s' "$kid" > "$RUNNER_TEMP/asc/kid"; printf '%s' "$iss" > "$RUNNER_TEMP/asc/iss"; printf '%s' "$team" > "$RUNNER_TEMP/asc/team"
       - name: Xcode 26 (App Store принимает сборки с iOS 26 SDK)
         run: |
           X=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n 1)
@@ -51,6 +93,7 @@ jobs:
       - name: Архив (Release, подпись автоматически)
         run: |
           set +e
+          ASC_KEY_ID=$(cat "$RUNNER_TEMP/asc/kid"); ASC_ISSUER_ID=$(cat "$RUNNER_TEMP/asc/iss"); APPLE_TEAM_ID=$(cat "$RUNNER_TEMP/asc/team")
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           xcodebuild -project CanastaCerca.xcodeproj -scheme CanastaCerca -configuration Release \
             -destination 'generic/platform=iOS' -archivePath build/CanastaCerca.xcarchive "${AUTH[@]}" \
@@ -67,6 +110,7 @@ jobs:
       - name: Загрузка в App Store Connect
         run: |
           set +e
+          ASC_KEY_ID=$(cat "$RUNNER_TEMP/asc/kid"); ASC_ISSUER_ID=$(cat "$RUNNER_TEMP/asc/iss"); APPLE_TEAM_ID=$(cat "$RUNNER_TEMP/asc/team")
           cat > build/ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

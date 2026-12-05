@@ -44,7 +44,32 @@
 4. Проверка на своём iPhone: подключить кабелем → выбрать его сверху → ▶ (Run). Первый раз на iPhone: Настройки →
    Конфиденциальность → Режим разработчика → включить.
 
-## Выкладка в TestFlight и App Store
+## В TestFlight без Xcode (с GitHub, ГД 5.12)
+
+Сборку для App Store делает и загружает GitHub: `.github/workflows/testflight.yml` (Xcode 26 на машине GitHub, подпись
+— автоматически через ключ App Store Connect API). Один раз:
+
+1. **developer.apple.com** → Certificates, Identifiers & Profiles → **Identifiers** → «+» → App IDs → App → Description
+   «Canasta Cerca», Bundle ID **Explicit** `ar.canastacerca` → Continue → Register.
+2. **App Store Connect** → Apps → «+» → **New App**: iOS, имя **Canasta Cerca**, язык Spanish (Mexico), Bundle ID
+   `ar.canastacerca`, SKU `canastacerca-ios`, доступ — полный.
+3. **App Store Connect** → Users and Access → **Integrations** → App Store Connect API → **Team Keys** → «+»: имя
+   «GitHub», доступ **Admin** → Generate. Скачать `AuthKey_….p8` (скачивается **один раз**), записать **Key ID** и
+   **Issuer ID** (над списком ключей).
+4. **developer.apple.com/account** → Membership details → **Team ID** (10 знаков).
+5. **GitHub** → этот репозиторий → Settings → Secrets and variables → Actions → New repository secret, пять штук:
+   `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (открыть .p8 в TextEdit, скопировать весь текст), `APPLE_TEAM_ID`,
+   `CANASTA_ACCESS_KEY` (ключ сайта — `grep canasta.accessKey ~/.gradle/gradle.properties`, значение после «=»).
+
+Каждая сборка: GitHub → **Actions** → «iOS — TestFlight» → **Run workflow**. Через 10–30 минут после зелёного прогона
+сборка — в App Store Connect → TestFlight. Номер сборки — номер запуска, поднимать руками не нужно. Ошибка подписи или
+загрузки — отметкой на странице прогона.
+
+**На iPhone:** App Store Connect → TestFlight → Internal Testing → «+» группа (например, «Equipo») → добавить себя (и
+команду — их Apple ID должны быть в Users and Access) → в группе — сборку. На iPhone — приложение **TestFlight** из App
+Store, вход тем же Apple ID → «Canasta Cerca» → **Instalar**. Внутренним тестерам проверка Apple не нужна.
+
+## Выкладка в TestFlight и App Store (через Xcode на Mac)
 
 1. **App Store Connect** → Apps → «+» → New App: iOS, имя **Canasta Cerca**, язык Spanish (Mexico), Bundle ID
    `ar.canastacerca`, SKU `canastacerca-ios`, доступ — полный.

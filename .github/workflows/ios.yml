@@ -28,7 +28,7 @@ jobs:
       - name: Xcode
         run: |
           xcodebuild -version
-          echo "::notice title=iOS · Xcode::$(xcodebuild -version | tr '\n' ' ')"
+          echo "::notice title=iOS · Xcode::$(xcodebuild -version | tr '\n' ' '); на машине: $(ls -d /Applications/Xcode*.app | xargs -n 1 basename | tr '\n' ' ')"
       - name: Сборка для симулятора (без подписи)
         run: |
           set +e

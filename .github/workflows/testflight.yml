@@ -1,0 +1,106 @@
+# Сборка для App Store и загрузка в TestFlight — без Xcode на Mac (ГД 5.12). Запуск: Actions → «iOS — TestFlight» →
+# Run workflow. Подпись — автоматическая через ключ App Store Connect API (Xcode сам создаёт сертификат и профиль).
+# Секреты репозитория (Settings → Secrets and variables → Actions):
+#   ASC_KEY_ID, ASC_ISSUER_ID — ключ App Store Connect API (Users and Access → Integrations → Team Keys, доступ Admin)
+#   ASC_KEY_P8               — весь текст файла AuthKey_<KEY_ID>.p8 (скачивается один раз)
+#   APPLE_TEAM_ID            — Team ID (developer.apple.com/account → Membership details)
+#   CANASTA_ACCESS_KEY       — ключ закрытого режима сайта (пока сайт закрыт; как canasta.accessKey у Android)
+# Номер сборки — номер запуска этого workflow (каждая загрузка — новый). Логи публичные: секреты GitHub скрывает (***).
+name: iOS — TestFlight
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Архив и загрузка в App Store Connect
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      CANASTA_ACCESS_KEY: ${{ secrets.CANASTA_ACCESS_KEY }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Секреты на месте
+        run: |
+          miss=""
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do [ -n "${!v}" ] || miss="$miss $v"; done
+          if [ -n "$miss" ]; then echo "::error title=TestFlight · секреты::нет секретов:$miss (Settings → Secrets and variables → Actions)"; exit 1; fi
+          [ -n "$CANASTA_ACCESS_KEY" ] || echo "::warning title=TestFlight · ключ сайта::нет CANASTA_ACCESS_KEY — пока сайт закрыт, приложение покажет «No pudimos abrir»"
+          mkdir -p "$RUNNER_TEMP/asc" && printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+      - name: Xcode 26 (App Store принимает сборки с iOS 26 SDK)
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$X" ]; then
+            echo "::error title=TestFlight · Xcode::на машине GitHub нет Xcode 26, есть: $(ls -d /Applications/Xcode*.app | xargs -n 1 basename | tr '\n' ' ')"
+            exit 1
+          fi
+          sudo xcode-select -s "$X/Contents/Developer"
+          echo "::notice title=TestFlight · Xcode::$(xcodebuild -version | tr '\n' ' ')"
+      - name: Архив (Release, подпись автоматически)
+        run: |
+          set +e
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project CanastaCerca.xcodeproj -scheme CanastaCerca -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/CanastaCerca.xcarchive "${AUTH[@]}" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CANASTA_ACCESS_KEY="$CANASTA_ACCESS_KEY" archive > build-archive.log 2>&1
+          status=$?
+          grep -E "error:|\*\* ARCHIVE" build-archive.log | sort -u | tail -n 40
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "error:" build-archive.log | sed "s#$GITHUB_WORKSPACE/##g" | sort -u | head -n 25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            [ -n "$msg" ] || msg=$(tail -n 25 build-archive.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            echo "::error title=TestFlight · архив::${msg}"
+            exit 1
+          fi
+      - name: Загрузка в App Store Connect
+        run: |
+          set +e
+          cat > build/ExportOptions.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -exportArchive -archivePath build/CanastaCerca.xcarchive -exportOptionsPlist build/ExportOptions.plist \
+            -exportPath build/export "${AUTH[@]}" > build-upload.log 2>&1
+          status=$?
+          grep -E "error|Upload|EXPORT|succeeded|failed" build-upload.log | sort -u | tail -n 40
+          if [ $status -ne 0 ]; then
+            msg=$(grep -iE "error" build-upload.log | sort -u | head -n 25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            [ -n "$msg" ] || msg=$(tail -n 25 build-upload.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            echo "::error title=TestFlight · загрузка::${msg}"
+            exit 1
+          fi
+          V=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' build/CanastaCerca.xcarchive/Info.plist)
+          echo "::notice title=TestFlight · загружено::Canasta Cerca $V ($BUILD_NUMBER) — в App Store Connect; в TestFlight появится через 10–30 минут после обработки Apple"
+      - name: Ключ API — стереть с машины
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: testflight-logs
+          path: |
+            build-archive.log
+            build-upload.log
+          retention-days: 14
+          if-no-files-found: ignore

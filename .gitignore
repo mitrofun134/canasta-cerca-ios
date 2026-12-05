@@ -1,0 +1,9 @@
+# Ключ закрытого режима сайта и Team ID (tools/secrets.command) — не в git: репозиторий публичный
+Config/Secrets.xcconfig
+# Сборки и личные настройки Xcode
+build/
+build.log
+DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store

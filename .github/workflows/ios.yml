@@ -1,0 +1,85 @@
+# T2: iOS-приложение — сборка на macOS при каждом пуше и снимки в симуляторе.
+# Ошибки сборки — отметкой на странице прогона (видно без входа в GitHub). Подписи и ключей здесь нет: сборка для
+# симулятора без подписи, сайт — демо-сервер из mitrofun134/canasteCercaWeb (секрет WEB_REPO_TOKEN, как у Android:
+# нет секрета — только сборка, без снимков).
+name: iOS — сборка
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Сборка и снимки в симуляторе
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      HAS_WEB: ${{ secrets.WEB_REPO_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          echo "::notice title=iOS · Xcode::$(xcodebuild -version | tr '\n' ' ')"
+      - name: Сборка для симулятора (без подписи)
+        run: |
+          set +e
+          xcodebuild -project CanastaCerca.xcodeproj -scheme CanastaCerca -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CANASTA_BASE_URL=http://localhost:3000/ CODE_SIGNING_ALLOWED=NO build > build.log 2>&1
+          status=$?
+          grep -E "error:|warning: .*(deprecated|will never|never be executed)|\*\* BUILD" build.log | sed "s#$GITHUB_WORKSPACE/##g" | sort -u | tail -n 60
+          if [ $status -ne 0 ]; then
+            msg=$(grep -E "error:" build.log | sed "s#$GITHUB_WORKSPACE/##g" | sort -u | head -n 30 | cut -c1-300 |
+              sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            [ -n "$msg" ] || msg=$(tail -n 25 build.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            echo "::error title=iOS · сборка::${msg}"
+            exit 1
+          fi
+          echo "::notice title=iOS · сборка::собрано ($(grep -c 'warning:' build.log) предупреждений)"
+      - uses: actions/checkout@v5
+        if: env.HAS_WEB == 'true'
+        with:
+          repository: mitrofun134/canasteCercaWeb
+          token: ${{ secrets.WEB_REPO_TOKEN }}
+          path: web
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        if: env.HAS_WEB == 'true'
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Демо-сервер сайта (симулятор видит его как localhost:3000)
+        if: env.HAS_WEB == 'true'
+        working-directory: web
+        run: |
+          T=$(mktemp -d)
+          env PORT=3000 HOST=127.0.0.1 PREWARM=0 PUBLIC= ACCESS_KEY= METRICS_KEY= RATE_LIMIT= CLIENT_REQUIRED= \
+            EVENTS_FILE="$T/events.jsonl" EVENTS_DIR= TEAM_IDS= OFFERS_CHANGES_FILE="$T/oc.jsonl" HISTORY_DB="$T/h.sqlite" \
+            PRODUCT_MAP_FILE="$T/pm.sqlite" PROMO_ARCHIVE_DIR="$T/promos" LEGAL_DIR="$T/legales" INGEST_LOCK="$T/ingest.lock" \
+            FEEDBACK_DIR="$T/feedback" nohup node --no-warnings server.js --demo > "$T/server.log" 2>&1 &
+          for _ in $(seq 1 120); do curl -sf -o /dev/null http://127.0.0.1:3000/healthz && { echo "демо-сервер: ок"; exit 0; }; sleep 0.25; done
+          echo "::warning title=iOS · демо-сервер::не ответил за 30 с"; tail -n 30 "$T/server.log"; exit 1
+      - name: Снимки в симуляторе
+        if: env.HAS_WEB == 'true'
+        continue-on-error: true
+        env:
+          CC_OUT: ${{ github.workspace }}/ios-screens
+        run: bash tools/ci-screens.sh build/Build/Products/Debug-iphonesimulator/CanastaCerca.app
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ios-screens
+          path: |
+            ios-screens
+            build.log
+          retention-days: 14
+          if-no-files-found: ignore

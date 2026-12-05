@@ -1,0 +1,11 @@
+// Настройки сборки Canasta Cerca для iOS. Личное — ключ закрытого режима сайта и Team ID — в Secrets.xcconfig рядом
+// (его нет в git: репозиторий публичный). Пример — Secrets.example.xcconfig; создать — tools/secrets.command.
+
+// Адрес сайта. В xcconfig «//» — начало комментария, поэтому между косыми «$()»
+CANASTA_BASE_URL = https:/$()/canastacerca.com/
+
+// Ключ закрытого режима (?k=…): пока сайт закрыт (до публичного запуска), сборки для TestFlight и проверки Apple несут
+// ключ — проверяющий открывает приложение без ссылки. Здесь пусто, значение — в Secrets.xcconfig
+CANASTA_ACCESS_KEY =
+
+#include? "Secrets.xcconfig"

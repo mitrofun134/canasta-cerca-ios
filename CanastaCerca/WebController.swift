@@ -1,0 +1,431 @@
+import SwiftUI
+import UIKit
+import WebKit
+
+/// Сайт Canasta Cerca в одном WKWebView (docs/specs/mobile.md §3.1–3.2, как Android-оболочка):
+/// мост window.CanastaApp только на нашем адресе, чужие ссылки — в своих приложениях, камера — только нашему сайту,
+/// «потянуть — обновить», свайп «назад», экран «не открылось» (в том числе когда первого кадра нет 30 с),
+/// меню сайта внизу заменено нижней панелью приложения (AppModel, NativeTabBar).
+@MainActor
+final class WebController: NSObject, ObservableObject {
+    let webView: WKWebView
+    weak var model: AppModel?
+
+    private var urlObservation: NSKeyValueObservation?
+    private var firstFrameTimer: Timer?
+    private var splashTimer: Timer?
+    private var failedURL: URL?
+    private var backgroundSince: Date?
+    private let refresh: UIRefreshControl
+
+    /// Первый кадр сайта при запуске и после «Reintentar» — не дольше (как Android 0.3.5, W329 п. 5).
+    private let firstFrameSeconds: TimeInterval = 30
+
+    var currentPath: String { webView.url.map { $0.path.isEmpty ? "/" : $0.path } ?? "/" }
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true // сканер сайта (запасной) — камера в странице, не на весь экран
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .default() // корзина, адрес, способы оплаты — localStorage сайта, между запусками
+        // Системный User-Agent + метка: по ней сервер отличает приложение, по системной части — iOS
+        config.applicationNameForUserAgent = "Mobile/15E148 CanastaCercaIOS/\(Site.version)"
+        config.dataDetectorTypes = []
+        webView = WKWebView(frame: .zero, configuration: config)
+        refresh = UIRefreshControl()
+        super.init()
+
+        let ucc = config.userContentController
+        ucc.addUserScript(WKUserScript(source: Self.bridgeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        ucc.add(WeakMessageHandler(self), name: "canastaNative")
+
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true // кнопки «назад» нет — свайп от края
+        webView.allowsLinkPreview = false // долгое нажатие на карточку — без превью ссылки
+        webView.isOpaque = false
+        webView.backgroundColor = Theme.uiBackground
+        webView.scrollView.backgroundColor = Theme.uiBackground
+        webView.underPageBackgroundColor = Theme.uiBackground
+        #if DEBUG
+        if #available(iOS 16.4, *) { webView.isInspectable = true } // Safari → Разработка на Mac
+        #endif
+
+        refresh.addTarget(self, action: #selector(pulled), for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
+
+        urlObservation = webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
+            Task { @MainActor in
+                guard let self, let url = wv.url, Site.isSite(url) else { return }
+                self.model?.pathChanged(url.path.isEmpty ? "/" : url.path)
+            }
+        }
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(didEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(willEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    // MARK: Загрузка
+
+    /// Первый запуск: адрес из сборки; ключ закрытого режима (?k=…) — если cookie с ним ещё нет.
+    func start() {
+        guard webView.url == nil else { return }
+        startURL { [weak self] url in self?.load(url) }
+    }
+
+    private func startURL(_ done: @escaping (URL) -> Void) {
+        let base = Site.base
+        guard !Site.accessKey.isEmpty else { return done(base) }
+        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+            let has = cookies.contains { $0.name == "cc_k" && Site.isSiteHost($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+            var c = URLComponents(url: base, resolvingAgainstBaseURL: false)
+            if !has { c?.queryItems = [URLQueryItem(name: "k", value: Site.accessKey)] }
+            done(c?.url ?? base)
+        }
+    }
+
+    private func load(_ url: URL) {
+        failedURL = nil
+        webView.load(URLRequest(url: url))
+        watchFirstFrame()
+    }
+
+    /// Раздел сайта: на странице приложения сайта — его же переходом (без перезагрузки), иначе — загрузкой.
+    func go(_ path: String, then follow: String? = nil) {
+        if model?.failed == true || webView.url == nil || !Site.isSite(webView.url) {
+            model?.failed = false
+            startURL { [weak self] url in
+                guard var c = URLComponents(url: Site.url(path), resolvingAgainstBaseURL: false) else { return }
+                if let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems { c.queryItems = q }
+                self?.load(c.url ?? Site.url(path))
+            }
+            return
+        }
+        // then — что сделать на странице после перехода (например, прокрутить к «Borrar mis datos»)
+        let then = follow.map { "setTimeout(function(){try{\($0)}catch(e){}},700);" } ?? ""
+        let js = "(function(p){if(typeof navigate==='function'&&document.querySelector('.tabbar')){navigate(p);scrollTo(0,0);\(then)return true}location.assign(p);return false})(\(jsString(path)))"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    func scrollToTop() {
+        webView.evaluateJavaScript("scrollTo({top:0,behavior:'smooth'})", completionHandler: nil)
+    }
+
+    /// Пункт «Escanear»: сканер сайта (он сам зовёт CanastaApp.scan → VisionKit). false — сайта на экране нет.
+    func openSiteScanner(_ done: @escaping (Bool) -> Void) {
+        guard model?.failed != true, Site.isSite(webView.url) else { return done(false) }
+        webView.evaluateJavaScript("typeof openScanner==='function'?(openScanner('app-tab'),true):false") { result, _ in
+            done((result as? Bool) == true)
+        }
+    }
+
+    func retry() {
+        model?.failed = false
+        if let url = failedURL ?? webView.url, Site.isSite(url) { load(url) } else { startURL { [weak self] in self?.load($0) } }
+    }
+
+    @objc private func pulled() {
+        if model?.failed == true { retry() } else { webView.reload() }
+    }
+
+    private func watchFirstFrame() {
+        firstFrameTimer?.invalidate()
+        firstFrameTimer = Timer.scheduledTimer(withTimeInterval: firstFrameSeconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.stalled() }
+        }
+    }
+
+    private func stalled() {
+        guard model?.failed != true else { return }
+        failedURL = webView.url
+        webView.stopLoading()
+        showError()
+    }
+
+    private func showError() {
+        #if DEBUG
+        NSLog("CC: error %@", failedURL?.absoluteString ?? "")
+        #endif
+        firstFrameTimer?.invalidate()
+        refresh.endRefreshing()
+        model?.failed = true
+        hideSplash()
+    }
+
+    private func hideSplash() {
+        splashTimer?.invalidate()
+        guard model?.splash == true else { return }
+        withAnimation(.easeOut(duration: 0.25)) { model?.splash = false }
+    }
+
+    /// Приложение долго было свёрнуто (iOS держит его в памяти сутками): сайт мог выйти заново — обновляем,
+    /// если не открыта панель сайта. Корзина, адрес и оплата — в localStorage, не теряются.
+    @objc private func didEnterBackground() { backgroundSince = Date() }
+
+    @objc private func willEnterForeground() {
+        guard let since = backgroundSince, Date().timeIntervalSince(since) > 30 * 60, model?.dialogOpen == false else { return }
+        backgroundSince = nil
+        webView.reload()
+    }
+
+    // MARK: Мост window.CanastaApp (docs/specs/mobile.md §3.2)
+
+    fileprivate func onMessage(_ message: WKScriptMessage) {
+        // Только наша страница в главном окне: на чужих страницах моста нет
+        guard message.frameInfo.isMainFrame, Site.isSiteHost(message.frameInfo.securityOrigin.host) else { return }
+        guard let body = message.body as? [String: Any], let call = body["call"] as? String else { return }
+        let arg = body["arg"] as? [String: Any] ?? [:]
+        switch call {
+        case "chrome":
+            model?.siteChrome(
+                dialog: arg["dialog"] as? Bool ?? false,
+                badge: (arg["badge"] as? NSNumber)?.intValue ?? 0,
+                lang: arg["lang"] as? String ?? "es"
+            )
+        case "haptic":
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case "share":
+            share(arg)
+        case "scan":
+            model?.scanForSite { [weak self] code, unavailable in
+                if let code {
+                    self?.reply("scan", ok: true, data: ["code": code])
+                } else if unavailable {
+                    self?.reply("scan", ok: false, data: ["error": "unavailable"])
+                } else {
+                    self?.reply("scan", ok: false)
+                }
+            }
+        case "openSettings":
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        default:
+            break
+        }
+    }
+
+    /// Ответ сайту — событием «canastaapp» на window: {call, ok, data} (public/app.js → appCall).
+    private func reply(_ call: String, ok: Bool, data: [String: Any]? = nil) {
+        var payload: [String: Any] = ["call": call, "ok": ok]
+        if let data { payload["data"] = data }
+        guard let json = try? JSONSerialization.data(withJSONObject: payload), let text = String(data: json, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('canastaapp',{detail:\(jsString(text))}))", completionHandler: nil)
+    }
+
+    /// Системное меню «Compartir»: CanastaApp.share({text, url, image}), image — data:image/…;base64,…
+    private func share(_ arg: [String: Any]) {
+        let text = (arg["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = (arg["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var items: [Any] = []
+        if let image = Self.image(fromDataURL: arg["image"] as? String) { items.append(image) }
+        let body = link.isEmpty || text.contains(link) ? text : (text.isEmpty ? link : "\(text) \(link)")
+        if !body.isEmpty { items.append(body) }
+        guard !items.isEmpty else { return reply("share", ok: false, data: ["error": "empty"]) }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { [weak self] _, completed, _, _ in
+            Task { @MainActor in self?.reply("share", ok: completed) }
+        }
+        Presenter.present(sheet, from: webView)
+    }
+
+    private static func image(fromDataURL s: String?) -> UIImage? {
+        guard let s, s.hasPrefix("data:image/"), let comma = s.firstIndex(of: ",") else { return nil }
+        guard let data = Data(base64Encoded: String(s[s.index(after: comma)...]), options: .ignoreUnknownCharacters) else { return nil }
+        return UIImage(data: data)
+    }
+
+    /// Что видит сайт: window.CanastaApp с info(), share(), scan(), haptic(), openSettings() — только на нашем адресе.
+    /// И нижняя панель: меню сайта (.tabbar) скрыто, на его месте — панель приложения той же высоты (66 px + отступ
+    /// снизу), поэтому полосы сайта над меню (корзина, «Agregar») остаются на своих местах. Сайт сообщает приложению:
+    /// открыта ли панель (<dialog>), сколько в корзине (значок меню сайта) и язык.
+    private static func bridgeScript() -> String {
+        let info: [String: Any] = [
+            "platform": "ios",
+            "version": "\(Site.version)+\(Site.build)",
+            "push": "off",
+            "fontScale": Site.fontScale,
+            "scan": Scanner.nativeAvailable,
+        ]
+        let infoText = (try? JSONSerialization.data(withJSONObject: info)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        // location.host страницы: хост и порт, если он не стандартный (демо на localhost:3000)
+        let hostPort = Site.base.port.map { Site.host + ":" + String($0) } ?? Site.host
+        return """
+        (function () {
+          if (location.host !== \(jsString(hostPort))) return;
+          if (window.CanastaApp) return;
+          var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.canastaNative;
+          if (!h) return;
+          var INFO = \(jsString(infoText));
+          function post(call, arg) { try { h.postMessage({ call: call, arg: arg || {} }); } catch (e) {} }
+          window.CanastaApp = {
+            info: function () { return INFO; },
+            share: function (d) { post('share', d || {}); },
+            scan: function () { post('scan'); },
+            haptic: function (k) { post('haptic', { kind: String(k || 'tap') }); },
+            openSettings: function () { post('openSettings'); }
+          };
+          var root = document.documentElement;
+          root.classList.add('cc-app-ios');
+          var css = document.createElement('style');
+          css.textContent = '.tabbar{visibility:hidden!important;pointer-events:none!important}';
+          root.appendChild(css);
+          var last = '';
+          function report() {
+            var badge = 0, lang = 'es';
+            try {
+              var b = document.querySelector('.tabbar [data-basket-badge]');
+              if (b && !b.hidden) badge = parseInt(b.textContent, 10) || 0;
+              var s = JSON.parse(localStorage.getItem('canasta-cerca-v1') || '{}');
+              if (s && s.lang) lang = String(s.lang);
+            } catch (e) {}
+            var cur = { dialog: !!document.querySelector('dialog[open]'), badge: badge, lang: lang };
+            var key = JSON.stringify(cur);
+            if (key !== last) { last = key; post('chrome', cur); }
+          }
+          function ready() {
+            // Страницы без меню сайта (политика, условия): отступ снизу под панель приложения
+            if (!document.querySelector('.tabbar')) {
+              var pad = document.createElement('style');
+              pad.textContent = 'body{padding-bottom:calc(66px + env(safe-area-inset-bottom))!important}';
+              root.appendChild(pad);
+            }
+            report();
+            try { new MutationObserver(report).observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'hidden'] }); } catch (e) {}
+          }
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
+          setInterval(report, 1500);
+        })();
+        """
+    }
+}
+
+// MARK: - Навигация и окна
+
+extension WebController: WKNavigationDelegate, WKUIDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else { return decisionHandler(.cancel) }
+        let scheme = url.scheme?.lowercased() ?? ""
+        // Окна внутри страницы (карта, рамки) — как есть; служебные адреса — тоже
+        if action.targetFrame?.isMainFrame == false || ["about", "blob", "data", "javascript"].contains(scheme) {
+            return decisionHandler(.allow)
+        }
+        if Site.isSite(url) { return decisionHandler(.allow) }
+        // Наша ссылка canastacerca.com (в отладочной сборке сайт может быть на другом адресе) — на адрес из сборки
+        if (scheme == "https" || scheme == "http"), url.host?.lowercased() == Site.linkHost, !Site.isSiteHost(Site.linkHost) {
+            decisionHandler(.cancel)
+            var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            c?.scheme = Site.base.scheme
+            c?.host = Site.base.host
+            c?.port = Site.base.port
+            if let u = c?.url { load(u) }
+            return
+        }
+        // WhatsApp, «Cómo llegar», сайты сетей, tel:, mailto: — в своих приложениях
+        decisionHandler(.cancel)
+        UIApplication.shared.open(url)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        // 401 — ключ закрытого режима не тот; 5xx — сервер не отвечает. Свою 404 сайт рисует сам
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode == 401 || http.statusCode >= 500 {
+            failedURL = response.response.url
+            decisionHandler(.cancel)
+            showError()
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        firstFrameTimer?.invalidate()
+        // Firu уходит, когда сайт загрузился, но не позже чем через 8 с после первого кадра
+        splashTimer?.invalidate()
+        splashTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.hideSplash() }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG
+        NSLog("CC: loaded %@", webView.url?.path ?? "")
+        #endif
+        refresh.endRefreshing()
+        failedURL = nil
+        hideSplash()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        failed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        refresh.endRefreshing()
+    }
+
+    private func failed(_ error: Error) {
+        let e = error as NSError
+        // Отменённый переход (новый поверх старого) и переход, который мы сами отдали другому приложению, — не ошибка
+        if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
+        failedURL = (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url
+        showError()
+    }
+
+    /// Процесс страницы завершился (мало памяти): открываем сайт заново — корзина и адрес в localStorage.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
+    /// window.open и target=_blank: наш адрес — здесь же, чужой — в своём приложении.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url {
+            if Site.isSite(url) { webView.load(URLRequest(url: url)) } else { UIApplication.shared.open(url) }
+        }
+        return nil
+    }
+
+    /// Камера (запасной сканер сайта) — только нашему сайту.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(Site.isSiteHost(origin.host) && type == .camera ? .grant : .deny)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        if !Presenter.present(alert, from: webView) { completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: model?.t(.cancel) ?? "Cancelar", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        if !Presenter.present(alert, from: webView) { completionHandler(false) }
+    }
+}
+
+/// WKUserContentController держит обработчик сильной ссылкой — через прокладку, чтобы не было цикла.
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WebController?
+    init(_ target: WebController) { self.target = target }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        let target = self.target
+        Task { @MainActor in target?.onMessage(message) }
+    }
+}
+
+/// Показать системное окно (меню «Compartir», alert) поверх того, что сейчас на экране.
+@MainActor
+enum Presenter {
+    @discardableResult
+    static func present(_ vc: UIViewController, from view: UIView) -> Bool {
+        guard var top = view.window?.rootViewController ?? UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return false }
+        while let next = top.presentedViewController { top = next }
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = view
+            pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 80, width: 1, height: 1)
+        }
+        top.present(vc, animated: true)
+        return true
+    }
+}

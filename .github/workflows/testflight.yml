@@ -90,16 +90,30 @@ jobs:
           fi
           sudo xcode-select -s "$X/Contents/Developer"
           echo "::notice title=TestFlight · Xcode::$(xcodebuild -version | tr '\n' ' ')"
-      - name: Архив (Release, подпись автоматически)
+      - name: Архив (Release; подпись для App Store — на шаге загрузки)
         run: |
+          # Архив подписывается «для запуска локально» (ad-hoc, без профиля и без iPhone в аккаунте), а подпись
+          # App Store ставит экспорт облачным сертификатом Apple Distribution. Обычная автоподпись архива требует
+          # профиль разработчика, а он — хотя бы одно зарегистрированное устройство (запуск №2: «no devices»).
+          # Если ad-hoc не пройдёт — второй заход совсем без подписи.
           set +e
-          ASC_KEY_ID=$(cat "$RUNNER_TEMP/asc/kid"); ASC_ISSUER_ID=$(cat "$RUNNER_TEMP/asc/iss"); APPLE_TEAM_ID=$(cat "$RUNNER_TEMP/asc/team")
-          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-          xcodebuild -project CanastaCerca.xcodeproj -scheme CanastaCerca -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath build/CanastaCerca.xcarchive "${AUTH[@]}" \
-            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            CANASTA_ACCESS_KEY="$CANASTA_ACCESS_KEY" archive > build-archive.log 2>&1
+          APPLE_TEAM_ID=$(cat "$RUNNER_TEMP/asc/team")
+          COMMON=(-project CanastaCerca.xcodeproj -scheme CanastaCerca -configuration Release
+            -destination 'generic/platform=iOS' -archivePath build/CanastaCerca.xcarchive
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" CANASTA_ACCESS_KEY="$CANASTA_ACCESS_KEY")
+          xcodebuild "${COMMON[@]}" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            archive > build-archive.log 2>&1
           status=$?
+          how="ad-hoc"
+          if [ $status -ne 0 ]; then
+            echo "::warning title=TestFlight · архив::ad-hoc не прошёл ($(grep -E 'error:' build-archive.log | sort -u | head -n 3 | cut -c1-200 | tr '\n' ' ' | sed 's/::/: /g')) — пробую без подписи"
+            mv build-archive.log build-archive-adhoc.log
+            rm -rf build/CanastaCerca.xcarchive
+            xcodebuild "${COMMON[@]}" CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+              archive > build-archive.log 2>&1
+            status=$?
+            how="без подписи"
+          fi
           grep -E "error:|\*\* ARCHIVE" build-archive.log | sort -u | tail -n 40
           if [ $status -ne 0 ]; then
             msg=$(grep -E "error:" build-archive.log | sed "s#$GITHUB_WORKSPACE/##g" | sort -u | head -n 25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
@@ -107,6 +121,7 @@ jobs:
             echo "::error title=TestFlight · архив::${msg}"
             exit 1
           fi
+          echo "::notice title=TestFlight · архив::собран ($how)"
       - name: Загрузка в App Store Connect
         run: |
           set +e
@@ -145,6 +160,9 @@ jobs:
           name: testflight-logs
           path: |
             build-archive.log
+            build-archive-adhoc.log
             build-upload.log
+            build/export/*.plist
+            build/export/*.log
           retention-days: 14
           if-no-files-found: ignore

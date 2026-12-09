@@ -51,7 +51,8 @@ final class SplashController: NSObject, WKNavigationDelegate {
         // WKWebView и сам отдаёт странице prefers-reduced-motion)
         let lang = String((Locale.preferredLanguages.first ?? "es").prefix(2))
         var c = URLComponents(url: file, resolvingAgainstBaseURL: false)
-        var q = [URLQueryItem(name: "lang", value: lang)]
+        // hold=1 — анимация стоит на кадре 0, пока заставка не на экране (splashGo в didFinish)
+        var q = [URLQueryItem(name: "lang", value: lang), URLQueryItem(name: "hold", value: "1")]
         if UIAccessibility.isReduceMotionEnabled { q.append(URLQueryItem(name: "still", value: "1")) }
         c?.queryItems = q
         v.loadFileURL(c?.url ?? file, allowingReadAccessTo: file.deletingLastPathComponent())
@@ -64,9 +65,16 @@ final class SplashController: NSObject, WKNavigationDelegate {
         if view == nil { finish(animated: false) }
     }
 
-    /// splash.html нарисовалась: отсюда считаем 0,9 с до выхода.
+    /// splash.html загрузилась (под ней — та же картинка кадра 0): через кадр запускаем анимацию, отсюда — 0,9 с до выхода.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === view { shownAt = Date() }
+        guard webView === view else { return }
+        shownAt = Date()
+        Task { @MainActor [weak self, weak webView] in
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard let self, let webView, webView === self.view else { return }
+            self.shownAt = Date()
+            webView.evaluateJavaScript("window.splashGo && window.splashGo()", completionHandler: nil)
+        }
     }
 
     /// Первый кадр сайта: ready() ждём не дольше maxSeconds.

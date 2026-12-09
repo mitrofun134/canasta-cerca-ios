@@ -7,24 +7,33 @@
 <!-- D111 (design/specs/ARRANQUE.md): заставка приложения. Один файл без сети: SVG + CSS + немного JS.
      Приложение кладёт его в ресурсы и показывает поверх WebView сайта сразу после системной заставки.
      Кадр 0 = системная заставка Android 12+: синий фон, жёлтый круг 160 dp с головой Firu по центру экрана.
-     Выход — splashExit({x, y, size, radius, header}) — круг улетает в логотип шапки, синий фон сворачивается в шапку. -->
+     Выход — splashExit({x, y, size, radius, header}) — круг улетает в логотип шапки, синий фон сворачивается в шапку.
+     Плавность (T13, приложения 10.12 — ГД: «люто лагает даже на пикселе»): в приложении эта страница делит главный поток
+     WebView с сайтом, который в это же время грузится. Поэтому всё движение — только transform и opacity, которые Chrome
+     и Safari ведут в потоке компоновки, без главного потока: у элемента одна анимация на свойство (halo-in/breathe и
+     ear-in/ear — на разных элементах), тень солнца — слоем с opacity, а не анимацией box-shadow, синий фон на выходе
+     сворачивается transform, а не clip-path. ?hold=1 — анимация стоит на кадре 0, пока приложение не скажет splashGo()
+     (не раньше, чем заставка реально на экране: иначе начало прыжка проигрывается под системной заставкой). -->
+<script>if (/[?&]hold=1(&|$)/.test(location.search)) document.documentElement.classList.add('hold');</script>
 <style>
   :root { --celeste: #0b5cad; --sol: #f6b40e; --ink: #10243d; --ease-out: cubic-bezier(.2, .8, .2, 1); --ease-back: cubic-bezier(.34, 1.56, .64, 1); --ease-io: cubic-bezier(.4, 0, .2, 1); }
   html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; -webkit-tap-highlight-color: transparent; }
   .sp {
     position: fixed; inset: 0; overflow: hidden; color: #fff;
-    background: #0b5cad; /* кадр 0 — ровно как системная заставка; свечение из центра проявляется за 0,6 с */
+    /* фон — в .bg: кадр 0 — ровно как системная заставка (#0b5cad); свечение из центра проявляется за 0,6 с */
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    clip-path: inset(0 0 0 0);
   }
-  .sp::before { content: ''; position: absolute; inset: 0; background: radial-gradient(130% 75% at 50% 44%, #1a6dc0 0%, #0b5cad 52%, #0a4d92 100%); opacity: 0; animation: fade .6s .1s ease-out forwards; }
+  .bg { position: absolute; inset: 0; background: #0b5cad; transform-origin: 50% 0; }
+  .bg.out::before { animation: fade-out .3s ease-out forwards; }
+  .bg::before { content: ''; position: absolute; inset: 0; background: radial-gradient(130% 75% at 50% 44%, #1a6dc0 0%, #0b5cad 52%, #0a4d92 100%); opacity: 0; animation: fade .6s .1s ease-out forwards; }
   /* Сцена — от центра экрана; в кадре 0 круг ровно по центру, как системная заставка */
   .stage { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
   .lift { position: absolute; left: 0; top: 0; animation: lift .7s .12s var(--ease-back) both; }
   @keyframes lift { from { transform: translateY(0); } to { transform: translateY(-44px); } }
 
   /* Без лучей (ГД 09.12, 21:43): мягкое свечение вокруг солнца, «дышит» */
-  .halo { position: absolute; width: 300px; height: 300px; left: -150px; top: -150px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 214, 90, .28) 0%, rgba(255, 214, 90, .1) 42%, rgba(255, 214, 90, 0) 70%); opacity: 0; animation: halo-in .8s .15s var(--ease-out) forwards, breathe 3.2s 1s ease-in-out infinite; }
+  .halo { position: absolute; width: 300px; height: 300px; left: -150px; top: -150px; opacity: 0; animation: halo-in .8s .15s var(--ease-out) forwards; }
+  .halo i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, rgba(255, 214, 90, .28) 0%, rgba(255, 214, 90, .1) 42%, rgba(255, 214, 90, 0) 70%); animation: breathe 3.2s 1s ease-in-out infinite; }
   @keyframes halo-in { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
   @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
 
@@ -33,11 +42,14 @@
   .disc {
     position: absolute; width: 160px; height: 160px; left: -80px; top: -80px; border-radius: 50%;
     background: var(--sol);
-    animation: pop .6s .1s var(--ease-back) both, shadow-in .5s .1s ease-out both;
+    animation: pop .6s .1s var(--ease-back) both;
   }
   .disc::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(circle at 38% 30%, #ffd04a 0%, var(--sol) 58%, #eaa300 100%); opacity: 0; animation: fade .4s .1s ease-out forwards; }
   @keyframes pop { 0% { transform: scale(1); } 45% { transform: scale(1.1); } 100% { transform: scale(1); } }
-  @keyframes shadow-in { from { box-shadow: 0 0 0 rgba(4, 28, 58, 0); } to { box-shadow: 0 14px 34px rgba(4, 28, 58, .38); } }
+  /* Тень проявляется прозрачностью слоя (z-index: -1 — под Firu и корзиной, как box-shadow самого круга) */
+  .disc::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: 0 14px 34px rgba(4, 28, 58, .38); opacity: 0; animation: fade .5s .1s ease-out forwards; }
+  .disc.out::after { animation: fade-out .15s ease-out forwards; }
+  @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
   .disc svg { position: absolute; left: 14px; top: 16px; width: 132px; height: 132px; overflow: visible; }
   /* Части Firu — fill-box: точка поворота считается от самой части */
   svg .g { transform-box: fill-box; }
@@ -47,7 +59,8 @@
      заметно и медленно, глаза моргают раз в 4,6 с вместе со зрачками, взгляд — один медленный, на корзину */
   #f-head { transform-origin: 50% 100%; animation: tilt 5.4s 1.1s ease-in-out infinite; }
   @keyframes tilt { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-2.5deg); } 60% { transform: rotate(1.5deg); } 80% { transform: rotate(0); } }
-  #f-ear { transform-origin: 92% 18%; animation: ear-in .9s .3s var(--ease-out) both, ear 5.4s 1.2s ease-in-out infinite; }
+  #f-ear { transform-origin: 92% 18%; animation: ear-in .9s .3s var(--ease-out) both; }
+  #f-ear-w { transform-origin: 92% 18%; animation: ear 5.4s 1.2s ease-in-out infinite; }
   @keyframes ear-in { 0% { transform: rotate(0); } 30% { transform: rotate(-22deg); } 60% { transform: rotate(14deg); } 80% { transform: rotate(-6deg); } 100% { transform: rotate(0); } }
   @keyframes ear { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-7deg); } 50% { transform: rotate(4deg); } 70% { transform: rotate(0); } }
   .eye { transform-origin: 50% 50%; animation: blink 4.6s -2s infinite; } /* первое моргание — на 2,4 с, дальше раз в 4,6 с */
@@ -99,21 +112,24 @@
 
   /* Меньше движения: без прыжков, лучей и ценников; выход — затухание 200 мс */
   @media (prefers-reduced-motion: reduce) {
-    .lift, .halo, .disc, #f-basket, #f-bk, .prod, #f-all, #f-head, #f-ear, .eye, .pup, #f-nose, #f-tongue, #f-btn, .tag { animation: none !important; }
-    .lift { transform: translateY(-44px); } .halo { opacity: 1; } .prod { opacity: 1; } .tag { display: none; } .disc::before, .sp::before { animation: none; opacity: 1; }
+    .lift, .halo, .halo i, .disc, #f-basket, #f-bk, .prod, #f-all, #f-head, #f-ear, #f-ear-w, .eye, .pup, #f-nose, #f-tongue, #f-btn, .tag { animation: none !important; }
+    .lift { transform: translateY(-44px); } .halo { opacity: 1; } .prod { opacity: 1; } .tag { display: none; } .disc::before, .disc::after, .bg::before { animation: none; opacity: 1; }
     .word { animation: fade .3s forwards; transform: translateX(-50%); }
   }
   /* То же по флагу приложения: splash.html?still=1 (Android «Удалить анимацию», iOS «Уменьшение движения») */
-  html.still .lift, html.still .halo, html.still .disc, html.still #f-basket, html.still #f-bk, html.still .prod, html.still #f-all, html.still #f-head, html.still #f-ear, html.still .eye, html.still .pup, html.still #f-nose, html.still #f-tongue, html.still #f-btn, html.still .tag { animation: none !important; }
-  html.still .lift { transform: translateY(-44px); } html.still .halo { opacity: 1; } .prod { opacity: 1; } html.still .tag { display: none; } html.still .disc::before, html.still .sp::before { animation: none; opacity: 1; }
+  html.still .lift, html.still .halo, html.still .halo i, html.still .disc, html.still #f-basket, html.still #f-bk, html.still .prod, html.still #f-all, html.still #f-head, html.still #f-ear, html.still #f-ear-w, html.still .eye, html.still .pup, html.still #f-nose, html.still #f-tongue, html.still #f-btn, html.still .tag { animation: none !important; }
+  html.still .lift { transform: translateY(-44px); } html.still .halo { opacity: 1; } html.still .prod { opacity: 1; } html.still .tag { display: none; } html.still .disc::before, html.still .disc::after, html.still .bg::before { animation: none; opacity: 1; }
+  /* ?hold=1: всё стоит на кадре 0, пока приложение не скажет splashGo() */
+  html.hold *, html.hold *::before, html.hold *::after { animation-play-state: paused !important; }
   html.still .word { animation: fade .3s forwards; transform: translateX(-50%); }
 </style>
 </head>
 <body>
 <div class="sp" id="sp" role="img" aria-label="Canasta Cerca">
+  <div class="bg"></div>
   <div class="stage">
     <div class="lift">
-      <div class="halo" aria-hidden="true"></div>
+      <div class="halo" aria-hidden="true"><i></i></div>
       <div class="tag" style="--d:1.1s;--r:-14deg;--x0:-70px;--y0:-60px;--x1:-112px;--y1:-96px;--x2:-120px;--y2:-108px"><svg viewBox="0 0 44 26"><use href="#tagshape"/></svg></div>
       <div class="tag" style="--d:1.9s;--r:12deg;--x0:72px;--y0:-40px;--x1:118px;--y1:-70px;--x2:128px;--y2:-80px"><svg viewBox="0 0 44 26"><use href="#tagshape"/></svg></div>
       <div class="tag" style="--d:2.7s;--r:-8deg;--x0:70px;--y0:52px;--x1:112px;--y1:84px;--x2:122px;--y2:92px"><svg viewBox="0 0 44 26"><use href="#tagshape"/></svg></div>
@@ -136,7 +152,7 @@
                 <path class="g" id="f-tongue" d="M168 116c0 10 4 16 9 16s7-6 7-14" fill="#f28b9b" stroke-width="4"/>
                 <g class="g eye"><ellipse cx="126" cy="80.5" rx="9.4" ry="11.4" fill="#fff" stroke="#10243d" stroke-width="4"/><circle class="g pup" cx="129.75" cy="81.9" r="5.8" fill="#10243d" stroke="none"/></g>
                 <g class="g eye"><ellipse cx="149.5" cy="79" rx="10.2" ry="12.2" fill="#fff" stroke="#10243d" stroke-width="4"/><circle class="g pup" cx="153.25" cy="80.4" r="6.2" fill="#10243d" stroke="none"/></g>
-                <path class="g" id="f-ear" d="M104 64c-20-6-38 4-44 22 10 2 24 0 34-6l14-10z" fill="#8a4b22"/>
+                <g class="g" id="f-ear"><path class="g" id="f-ear-w" d="M104 64c-20-6-38 4-44 22 10 2 24 0 34-6l14-10z" fill="#8a4b22"/></g>
                 <g id="f-cap">
                   <path d="M99 68c-1-24 19-41 45-41 25 0 41 15 43 35z" fill="#0b5cad"/>
                   <path d="M99 68c27-7 58-9 88-6" fill="none"/><path d="M164 64c13-4 26-4 35 .5 3.6 2 3 5.6-1.6 6.5-11 1.8-22.4 1-33-1.8z" fill="#0b5cad"/><path d="M168 69.6c10 1.6 20 1.8 28.4.8" fill="none" stroke="#073e78" stroke-width="2.6"/><path d="M117 41c6-6 13-9 21-10" fill="none" stroke="#ffffff" stroke-width="3" opacity=".35"/>
@@ -185,6 +201,9 @@
 </svg>
 <script>
   if (new URLSearchParams(location.search).get('still') === '1') document.documentElement.classList.add('still');
+  // ?hold=1 — приложение запускает анимацию, когда заставка уже на экране (splashGo); не сказало за 1,5 с — сама
+  window.splashGo = function () { document.documentElement.classList.remove('hold'); };
+  if (document.documentElement.classList.contains('hold')) setTimeout(window.splashGo, 1500);
   // Язык — по языку телефона (сайт ещё не открыт): ru, en, иначе es
   (function () {
     const l = (new URLSearchParams(location.search).get('lang') || navigator.language || 'es').slice(0, 2);
@@ -208,11 +227,15 @@
     const s = r.size / b.width;
     const dx = r.x + r.size / 2 - (b.left + b.width / 2), dy = r.y + r.size / 2 - (b.top + b.height / 2);
     disc.animate([
-      { transform: 'none', borderRadius: '80px', boxShadow: '0 14px 34px rgba(4, 28, 58, .38)' },
-      { transform: `translate(${dx}px, ${dy}px) scale(${s})`, borderRadius: `${(r.radius || 11) / s}px`, boxShadow: '0 0 0 rgba(4, 28, 58, 0)' },
+      { transform: 'none', borderRadius: '80px' },
+      { transform: `translate(${dx}px, ${dy}px) scale(${s})`, borderRadius: `${(r.radius || 11) / s}px` },
     ], { duration: 380, easing: ease, fill: 'forwards' });
-    // Синий фон сворачивается до высоты шапки сайта — солнце ведёт, синий догоняет (420 мс с задержкой 60 мс)
-    sp.animate([{ clipPath: 'inset(0 0 0 0)' }, { clipPath: `inset(0 0 calc(100% - ${r.header || 0}px) 0)` }], { duration: 420, delay: 60, easing: ease, fill: 'forwards' });
+    disc.classList.add('out'); // тень гаснет (слой ::after)
+    // Синий фон сворачивается до высоты шапки сайта — солнце ведёт, синий догоняет (420 мс с задержкой 60 мс).
+    // transform, а не clip-path: идёт в потоке компоновки; свечение фона гаснет, к концу полоса — ровный #0b5cad, как шапка
+    const bg = sp.querySelector('.bg');
+    bg.classList.add('out');
+    bg.animate([{ transform: 'scaleY(1)' }, { transform: `scaleY(${Math.max(r.header || 0, 1) / innerHeight})` }], { duration: 420, delay: 60, easing: ease, fill: 'forwards' });
     // Под ним уже настоящая шапка с тем же логотипом — заставка гаснет (140 мс), всего ~620 мс
     return sp.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, delay: 480, fill: 'forwards' }).finished;
   };

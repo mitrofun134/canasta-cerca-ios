@@ -10,10 +10,11 @@ import WebKit
 final class WebController: NSObject, ObservableObject {
     let webView: WKWebView
     weak var model: AppModel?
+    /// Заставка с Firu поверх сайта (T13, Splash.swift).
+    let splash: SplashController
 
     private var urlObservation: NSKeyValueObservation?
     private var firstFrameTimer: Timer?
-    private var splashTimer: Timer?
     private var failedURL: URL?
     private var backgroundSince: Date?
     private let refresh: UIRefreshControl
@@ -33,6 +34,7 @@ final class WebController: NSObject, ObservableObject {
         config.dataDetectorTypes = []
         webView = WKWebView(frame: .zero, configuration: config)
         refresh = UIRefreshControl()
+        splash = SplashController()
         super.init()
 
         let ucc = config.userContentController
@@ -70,6 +72,7 @@ final class WebController: NSObject, ObservableObject {
 
     /// Первый запуск: адрес из сборки; ключ закрытого режима (?k=…) — если cookie с ним ещё нет.
     func start() {
+        splash.ensure()
         guard webView.url == nil else { return }
         startURL { [weak self] url in self?.load(url) }
     }
@@ -150,13 +153,7 @@ final class WebController: NSObject, ObservableObject {
         firstFrameTimer?.invalidate()
         refresh.endRefreshing()
         model?.failed = true
-        hideSplash()
-    }
-
-    private func hideSplash() {
-        splashTimer?.invalidate()
-        guard model?.splash == true else { return }
-        withAnimation(.easeOut(duration: 0.25)) { model?.splash = false }
+        splash.finish(animated: true)
     }
 
     /// Приложение долго было свёрнуто (iOS держит его в памяти сутками): сайт мог выйти заново — обновляем,
@@ -199,6 +196,9 @@ final class WebController: NSObject, ObservableObject {
             }
         case "openSettings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case "ready":
+            // Сайт нарисовал каркас (W398): заставка уходит; rect — где логотип шапки (W419), без него — затухание
+            splash.leave(SplashController.rect(arg["rect"]), site: webView)
         default:
             break
         }
@@ -234,7 +234,7 @@ final class WebController: NSObject, ObservableObject {
         return UIImage(data: data)
     }
 
-    /// Что видит сайт: window.CanastaApp с info(), share(), scan(), haptic(), openSettings() — только на нашем адресе.
+    /// Что видит сайт: window.CanastaApp с info(), share(), scan(), haptic(), openSettings(), ready() — только на нашем адресе.
     /// И нижняя панель: меню сайта (.tabbar) скрыто, на его месте — панель приложения той же высоты (66 px + отступ
     /// снизу), поэтому полосы сайта над меню (корзина, «Agregar») остаются на своих местах. Сайт сообщает приложению:
     /// открыта ли панель (<dialog>), сколько в корзине (значок меню сайта) и язык.
@@ -262,7 +262,12 @@ final class WebController: NSObject, ObservableObject {
             share: function (d) { post('share', d || {}); },
             scan: function () { post('scan'); },
             haptic: function (k) { post('haptic', { kind: String(k || 'tap') }); },
-            openSettings: function () { post('openSettings'); }
+            openSettings: function () { post('openSettings'); },
+            ready: function (info) {
+              var r = info;
+              if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } }
+              post('ready', { rect: r && typeof r === 'object' ? r : null });
+            }
           };
           var root = document.documentElement;
           root.classList.add('cc-app-ios');
@@ -338,11 +343,8 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         firstFrameTimer?.invalidate()
-        // Firu уходит, когда сайт загрузился, но не позже чем через 8 с после первого кадра
-        splashTimer?.invalidate()
-        splashTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.hideSplash() }
-        }
+        // Заставка ждёт ready() сайта не дольше 8 с после первого кадра
+        splash.siteCommitted(webView)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -351,7 +353,7 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
         #endif
         refresh.endRefreshing()
         failedURL = nil
-        hideSplash()
+        splash.siteFinished(webView)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

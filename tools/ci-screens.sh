@@ -27,6 +27,7 @@ run() { # $1 — имя снимка, $2 — сколько ждать, даль
   sleep "$wait"
   shot "$name"
 }
+run 0-arranque 1 # заставка с Firu (T13): кадр через секунду после запуска
 run 1-inicio 25
 run 2-mas 15 -ccScreen more
 run 3-codigo 15 -ccScreen scan

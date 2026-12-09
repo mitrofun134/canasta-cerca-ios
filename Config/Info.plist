@@ -49,9 +49,9 @@
 		<key>UIColorName</key>
 		<string>LaunchBg</string>
 		<key>UIImageName</key>
-		<string>LaunchFiru</string>
+		<string>SplashIcon</string>
 		<key>UIImageRespectsSafeAreaInsets</key>
-		<true/>
+		<false/>
 	</dict>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>

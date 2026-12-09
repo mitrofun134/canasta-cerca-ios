@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 /// Экран приложения: сайт на весь экран (под строкой состояния — цвет шапки сайта), снизу — панель приложения,
-/// поверх — Firu при запуске и экран «не открылось». «Más» — лист, сканер — на весь экран.
+/// поверх — заставка с Firu при запуске (Splash.swift) и экран «не открылось». «Más» — лист, сканер — на весь экран.
 struct ContentView: View {
     @StateObject private var model = AppModel()
 
@@ -24,7 +24,7 @@ struct ContentView: View {
             }
 
             if model.splash {
-                SplashScreen()
+                SplashLayer(model: model)
                     .transition(.opacity)
             }
         }
@@ -67,20 +67,6 @@ struct SiteWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView { webView }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
-}
-
-/// Firu на цвете значка — продолжение экрана запуска (Info.plist → UILaunchScreen), пока сайт не загрузился.
-struct SplashScreen: View {
-    var body: some View {
-        ZStack {
-            Color("LaunchBg").ignoresSafeArea()
-            Image("LaunchFiru")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 160, height: 160)
-                .accessibilityHidden(true)
-        }
-    }
 }
 
 /// Сайт не открылся: нет сети, сеть «висит» 30 с, сервер не отвечает или ключ закрытого режима не тот.

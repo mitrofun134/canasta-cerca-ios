@@ -68,7 +68,10 @@ final class AppModel: ObservableObject {
     /// На сайте открыта панель (<dialog>): нижняя панель приложения прячется, как меню сайта под панелью.
     @Published var dialogOpen = false
     @Published var keyboard = false
+    /// Заставка с Firu (T13, Splash.swift) на экране — с запуска до выхода по ready() сайта.
     @Published var splash = true
+    /// Под splash.html — её кадр 0 картинкой (как LaunchScreen), пока splash.html не начала выход: без мигания на старте.
+    @Published var splashBackdrop = true
     @Published var failed = false
     @Published var showMore = false
     @Published var scan: ScanRequest?
@@ -77,11 +80,13 @@ final class AppModel: ObservableObject {
     let web: WebController
     private var scanReply: ((String?, Bool) -> Void)?
 
-    var barVisible: Bool { !dialogOpen && !keyboard && !splash && !failed }
+    /// Во время выхода заставки панель уже на месте — под синим, который сворачивается в шапку.
+    var barVisible: Bool { !dialogOpen && !keyboard && !(splash && splashBackdrop) && !failed }
 
     init() {
         web = WebController()
         web.model = self
+        web.splash.model = self
         let center = NotificationCenter.default
         center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.keyboard = true }

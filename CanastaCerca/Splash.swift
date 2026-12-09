@@ -24,7 +24,8 @@ final class SplashController: NSObject, WKNavigationDelegate {
     /// Выход — не раньше (ARRANQUE §2); «солнце → логотип» ~620 мс; затухание без логотипа — 200 мс.
     private let minSeconds: TimeInterval = 0.9
     private let exitSeconds: TimeInterval = 0.65
-    private let fadeSeconds: TimeInterval = 0.25
+    private let fadeSeconds: TimeInterval = 0.22
+    private let tailSeconds: TimeInterval = 0.15
     /// ready() ждём не дольше стольких секунд после первого кадра сайта (как раньше Firu).
     private let maxSeconds: TimeInterval = 8
 
@@ -140,11 +141,16 @@ final class SplashController: NSObject, WKNavigationDelegate {
             let target = rect.flatMap { r in site.flatMap { self.target(r, site: $0, splash: v) } }
             // Картинка кадра 0 под заставкой — прочь: синий splash.html сворачивается в шапку, под ним — сайт и панель
             self.model?.splashBackdrop = false
-            v.evaluateJavaScript("window.splashExit && window.splashExit(\(target ?? "null"))", completionHandler: nil)
-            let rest = target != nil ? self.exitSeconds : self.fadeSeconds
-            try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000))
+            guard let target else {
+                // Затухание — сами (Core Animation), не страницей: в момент ready() сайт занят, анимация страницы могла бы
+                // начаться с задержкой (Android 10.12, «под конец просаживается»)
+                return self.finish(animated: true, duration: self.fadeSeconds)
+            }
+            // Солнце → логотип — анимация страницы; последние 150 мс доводим затуханием слоя
+            v.evaluateJavaScript("window.splashExit && window.splashExit(\(target))", completionHandler: nil)
+            try? await Task.sleep(nanoseconds: UInt64((self.exitSeconds - self.tailSeconds) * 1_000_000_000))
             guard self.view === v else { return }
-            self.finish(animated: false)
+            self.finish(animated: true, duration: self.tailSeconds)
         }
     }
 
@@ -163,20 +169,27 @@ final class SplashController: NSObject, WKNavigationDelegate {
         return String(data: data, encoding: .utf8)
     }
 
-    /// Заставку — прочь; animated — затуханием (экран ошибки), иначе сразу (splash.html уже погасла сама).
-    func finish(animated: Bool) {
+    /// Заставку — прочь; animated — затуханием слоя за duration, иначе сразу. WKWebView заставки освобождаем, когда
+    /// слой уже исчез: пока идёт затухание, SwiftUI ещё рисует его.
+    func finish(animated: Bool, duration: TimeInterval = 0.2) {
         timeout?.invalidate()
         timeout = nil
-        if let v = view {
-            v.stopLoading()
-            v.navigationDelegate = nil
+        let v = view
+        let release = { [weak self] in
+            v?.stopLoading()
+            v?.navigationDelegate = nil
+            if self?.view === v { self?.view = nil }
         }
-        view = nil
-        guard model?.splash == true else { return }
+        guard model?.splash == true else { return release() }
         if animated {
-            withAnimation(.easeOut(duration: 0.2)) { model?.splash = false }
+            withAnimation(.easeOut(duration: duration)) { model?.splash = false }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64((duration + 0.3) * 1_000_000_000))
+                release()
+            }
         } else {
             model?.splash = false
+            release()
         }
     }
 }

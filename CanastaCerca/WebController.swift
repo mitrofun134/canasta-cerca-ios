@@ -100,7 +100,11 @@ final class WebController: NSObject, ObservableObject {
             model?.failed = false
             startURL { [weak self] url in
                 guard var c = URLComponents(url: Site.url(path), resolvingAgainstBaseURL: false) else { return }
-                if let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems { c.queryItems = q }
+                // ?k=… добавляем к параметрам ссылки, а не вместо них: корзина из ссылки (?b=…&s=…) — та же (T16, Q174)
+                if let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+                    let own = c.queryItems ?? []
+                    c.queryItems = own + q.filter { k in !own.contains { $0.name == k.name } }
+                }
                 self?.load(c.url ?? Site.url(path))
             }
             return

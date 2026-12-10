@@ -51,7 +51,7 @@ struct ContentView: View {
         }
         .onAppear { model.start() }
         .onOpenURL { url in
-            // Наша ссылка canastacerca.com (Universal Links — когда сервер отдаст apple-app-site-association, B88)
+            // Наша ссылка canastacerca.com — Universal Links (Config/CanastaCerca.entitlements, сервер — B356, T16)
             guard url.host?.lowercased() == Site.linkHost else { return }
             var path = url.path.isEmpty ? "/" : url.path
             if let q = url.query { path += "?\(q)" }

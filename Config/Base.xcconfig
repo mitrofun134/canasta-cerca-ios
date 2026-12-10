@@ -8,4 +8,8 @@ CANASTA_BASE_URL = https:/$()/canastacerca.com/
 // ключ — проверяющий открывает приложение без ссылки. Здесь пусто, значение — в Secrets.xcconfig
 CANASTA_ACCESS_KEY =
 
+// Ссылки canastacerca.com открывают приложение (Universal Links, T16, docs/specs/mobile.md §3.5): сервер отдаёт
+// /.well-known/apple-app-site-association (B356), у App ID ar.canastacerca включено Associated Domains (testflight.yml)
+CODE_SIGN_ENTITLEMENTS = Config/CanastaCerca.entitlements
+
 #include? "Secrets.xcconfig"

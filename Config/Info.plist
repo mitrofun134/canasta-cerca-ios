@@ -36,7 +36,7 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Usamos la cámara solo para leer el código de barras. La imagen no sale de tu teléfono.</string>
+	<string>Usamos la cámara solo para leer el código de barras y el precio del cartel de la góndola. La imagen no sale de tu teléfono.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Para mostrarte los súper y los precios cerca tuyo. No guardamos tu ubicación.</string>
 	<key>UIApplicationSceneManifest</key>

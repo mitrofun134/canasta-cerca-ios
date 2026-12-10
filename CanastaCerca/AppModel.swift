@@ -51,6 +51,8 @@ struct ScanRequest: Identifiable {
     let id = UUID()
     /// Сканер попросил сайт (CanastaApp.scan): ответ — сайту. Иначе — с пункта «Escanear», когда сайт не ответил.
     let fromSite: Bool
+    /// CanastaApp.scan({price: true}) — вместе с кодом читаем цену ценника полки (T15).
+    var withPrice = false
 }
 
 struct AlertItem: Identifiable {
@@ -76,9 +78,12 @@ final class AppModel: ObservableObject {
     @Published var showMore = false
     @Published var scan: ScanRequest?
     @Published var alert: AlertItem?
+    /// «Leer el precio de la góndola» на экране (T15, PriceReader.swift).
+    @Published var priceRead: PriceRequest?
 
     let web: WebController
-    private var scanReply: ((String?, Bool) -> Void)?
+    private var scanReply: ((String?, PriceParser.Price?, Bool) -> Void)?
+    private var priceReply: ((PriceParser.Price?, Bool, String?) -> Void)?
 
     /// Во время выхода заставки панель уже на месте — под синим, который сворачивается в шапку.
     var barVisible: Bool { !dialogOpen && !keyboard && !(splash && splashBackdrop) && !failed }
@@ -147,21 +152,48 @@ final class AppModel: ObservableObject {
 
     // MARK: Сканер
 
-    /// Сайт попросил сканер (CanastaApp.scan).
-    func scanForSite(reply: @escaping (String?, Bool) -> Void) {
+    /// Сайт попросил сканер (CanastaApp.scan); withPrice — и цену ценника полки (T15).
+    func scanForSite(withPrice: Bool = false, reply: @escaping (String?, PriceParser.Price?, Bool) -> Void) {
         scanReply = reply
-        scan = ScanRequest(fromSite: true)
+        scan = ScanRequest(fromSite: true, withPrice: withPrice)
     }
 
-    /// Сканер закрылся: код или nil (отмена). unavailable — на телефоне нет системного сканера.
-    func scanFinished(_ request: ScanRequest, code: String?, unavailable: Bool = false) {
+    /// Сканер закрылся: код (и цена, если просили) или nil (отмена). unavailable — на телефоне нет системного сканера.
+    func scanFinished(_ request: ScanRequest, code: String?, price: PriceParser.Price? = nil, unavailable: Bool = false) {
         scan = nil
         if request.fromSite {
-            scanReply?(code, unavailable)
+            scanReply?(code, price, unavailable)
             scanReply = nil
         } else if let code {
             web.go("/p/\(code)")
         }
+    }
+
+    // MARK: Цена с ценника (T15)
+
+    /// Сайт попросил прочитать цену (CanastaApp.readPrice): ответ — цена и «Corregir» или ошибка (unavailable — нет
+    /// VisionKit, iPhone 8 и X; denied — камера запрещена). Новый вызов отменяет прежний.
+    func readPriceForSite(gondola: Bool, reply: @escaping (PriceParser.Price?, Bool, String?) -> Void) {
+        priceReply?(nil, false, nil)
+        priceReply = nil
+        guard Scanner.nativeAvailable else { return reply(nil, false, "unavailable") }
+        Scanner.cameraAccess { [weak self] ok in
+            guard let self else { return }
+            guard ok, Scanner.readyNow else {
+                reply(nil, false, ok ? "unavailable" : "denied")
+                if !ok { self.showCameraDenied() }
+                return
+            }
+            self.priceReply = reply
+            self.priceRead = PriceRequest(gondola: gondola)
+        }
+    }
+
+    /// Экран цены закрылся: цена (edited — «Corregir») или nil (отмена).
+    func priceFinished(_ price: PriceParser.Price?, edited: Bool) {
+        priceRead = nil
+        priceReply?(price, edited, nil)
+        priceReply = nil
     }
 
     // MARK: Сообщения сайта о себе

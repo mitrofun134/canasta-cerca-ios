@@ -10,6 +10,7 @@ enum L: String {
     case scanTitle, scanHint, manual, manualTitle, manualPlaceholder, manualInvalid, search, cancel
     case cameraDeniedTitle, cameraDeniedMessage, openSettings
     case notifDeniedTitle, notifDeniedMessage
+    case priceTitle, priceGondola, priceHint, priceCloser, priceAsk, priceYes, priceFix, priceSkip
 }
 
 enum Strings {
@@ -44,6 +45,10 @@ enum Strings {
         .openSettings: "Abrir Ajustes",
         .notifDeniedTitle: "Los avisos están apagados",
         .notifDeniedMessage: "Para el recordatorio, permití las notificaciones de Canasta Cerca en Ajustes.",
+        .priceTitle: "Apuntá al precio", .priceGondola: "Ahora apuntá al precio de la góndola",
+        .priceHint: "El precio grande del cartel de la góndola, dentro del marco",
+        .priceCloser: "No lo leo bien — acercate un poco", .priceAsk: "¿%@?", .priceYes: "Sí", .priceFix: "Corregir",
+        .priceSkip: "Seguir sin precio",
     ]
 
     private static let ru: [L: String] = [
@@ -72,6 +77,10 @@ enum Strings {
         .openSettings: "Открыть настройки",
         .notifDeniedTitle: "Уведомления выключены",
         .notifDeniedMessage: "Для напоминания разрешите уведомления Canasta Cerca в настройках.",
+        .priceTitle: "Наведите на цену", .priceGondola: "Теперь наведите на цену на полке",
+        .priceHint: "Крупная цена на ценнике полки — в рамку",
+        .priceCloser: "Не получается прочитать — поднесите ближе", .priceAsk: "%@?", .priceYes: "Да", .priceFix: "Исправить",
+        .priceSkip: "Без цены",
     ]
 
     private static let en: [L: String] = [
@@ -100,5 +109,9 @@ enum Strings {
         .openSettings: "Open Settings",
         .notifDeniedTitle: "Notifications are off",
         .notifDeniedMessage: "For the reminder, allow notifications for Canasta Cerca in Settings.",
+        .priceTitle: "Point at the price", .priceGondola: "Now point at the shelf price",
+        .priceHint: "The big price on the shelf tag, inside the frame",
+        .priceCloser: "Can't read it — move closer", .priceAsk: "%@?", .priceYes: "Yes", .priceFix: "Correct",
+        .priceSkip: "Continue without price",
     ]
 }

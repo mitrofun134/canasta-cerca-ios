@@ -29,6 +29,17 @@ jobs:
         run: |
           xcodebuild -version
           echo "::notice title=iOS · Xcode::$(xcodebuild -version | tr '\n' ' '); на машине: $(ls -d /Applications/Xcode*.app | xargs -n 1 basename | tr '\n' ' ')"
+      - name: Цена с ценника — тесты разбора (T15)
+        run: |
+          swiftc -O -o "$RUNNER_TEMP/price-parser-test" CanastaCerca/PriceParser.swift tools/price-parser-test/main.swift
+          status=0
+          "$RUNNER_TEMP/price-parser-test" > price-test.log || status=$?
+          cat price-test.log
+          if [ $status -ne 0 ]; then
+            echo "::error title=iOS · цена с ценника::$(grep '✗' price-test.log | head -n 10 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            exit 1
+          fi
+          echo "::notice title=iOS · цена с ценника::$(head -n 1 price-test.log)"
       - name: Сборка для симулятора (без подписи)
         run: |
           set +e

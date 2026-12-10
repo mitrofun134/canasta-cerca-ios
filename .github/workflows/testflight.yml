@@ -6,6 +6,8 @@
 #   APPLE_TEAM_ID            — Team ID (developer.apple.com/account → Membership details)
 #   CANASTA_ACCESS_KEY       — ключ закрытого режима сайта (пока сайт закрыт; как canasta.accessKey у Android)
 # Номер сборки — номер запуска этого workflow (каждая загрузка — новый). Логи публичные: секреты GitHub скрывает (***).
+# Ссылки canastacerca.com — в приложении (T16): тот же ключ API включает у App ID Associated Domains, а перед загрузкой
+# проверяем, что applinks из Config/CanastaCerca.entitlements есть в подписанном приложении (иначе не загружаем).
 name: iOS — TestFlight
 
 on:
@@ -81,6 +83,67 @@ jobs:
             exit 1
           fi
           printf '%s' "$kid" > "$RUNNER_TEMP/asc/kid"; printf '%s' "$iss" > "$RUNNER_TEMP/asc/iss"; printf '%s' "$team" > "$RUNNER_TEMP/asc/team"
+      - name: App ID — Associated Domains (ссылки canastacerca.com открывают приложение, T16)
+        env:
+          BUNDLE_ID: ar.canastacerca
+        run: |
+          # То же, что галочка Associated Domains у идентификатора на developer.apple.com: без неё профиль App Store
+          # не разрешит applinks, и экспорт ниже упадёт. Не вышло — предупреждение с тем, что включить руками.
+          python3 - <<'PY'
+          import base64, json, os, subprocess, time, urllib.error, urllib.parse, urllib.request
+          d = os.path.join(os.environ["RUNNER_TEMP"], "asc")
+          kid, iss = (open(os.path.join(d, n)).read().strip() for n in ("kid", "iss"))
+          bundle = os.environ["BUNDLE_ID"]
+          manual = "developer.apple.com → Certificates, IDs & Profiles → Identifiers → %s → Associated Domains → Save" % bundle
+
+          def b64(b):
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+          def token():
+              head = b64(json.dumps({"alg": "ES256", "kid": kid, "typ": "JWT"}).encode())
+              now = int(time.time())
+              body = b64(json.dumps({"iss": iss, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"}).encode())
+              der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.path.join(d, "AuthKey.p8")],
+                                   input=(head + "." + body).encode(), capture_output=True, check=True).stdout
+              # Подпись ECDSA приходит в DER (SEQUENCE из r и s), JWT ES256 нужны 64 байта r‖s
+              i = 2 + ((der[1] & 0x7F) if der[1] & 0x80 else 0)
+              rs = b""
+              for _ in range(2):
+                  n = der[i + 1]
+                  rs += der[i + 2:i + 2 + n].lstrip(b"\0").rjust(32, b"\0")
+                  i += 2 + n
+              return head + "." + body + "." + b64(rs)
+
+          def api(method, path, data=None):
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com" + path, method=method,
+                                           data=json.dumps(data).encode() if data else None,
+                                           headers={"Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+
+          try:
+              q = urllib.parse.urlencode({"filter[identifier]": bundle, "limit": 200})
+              ids = [x["id"] for x in api("GET", "/v1/bundleIds?" + q)["data"] if x["attributes"]["identifier"] == bundle]
+              if not ids:
+                  print("::warning title=TestFlight · App ID::нет App ID %s — включите руками: %s" % (bundle, manual))
+              else:
+                  caps = [c["attributes"]["capabilityType"] for c in api("GET", "/v1/bundleIds/%s/bundleIdCapabilities?limit=200" % ids[0])["data"]]
+                  if "ASSOCIATED_DOMAINS" in caps:
+                      print("::notice title=TestFlight · App ID::Associated Domains у %s уже включено" % bundle)
+                  else:
+                      api("POST", "/v1/bundleIdCapabilities", {"data": {
+                          "type": "bundleIdCapabilities", "attributes": {"capabilityType": "ASSOCIATED_DOMAINS"},
+                          "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": ids[0]}}}}})
+                      print("::notice title=TestFlight · App ID::включил Associated Domains у %s" % bundle)
+          except urllib.error.HTTPError as e:
+              try:
+                  detail = "; ".join(x.get("detail", "") for x in json.load(e).get("errors", []))
+              except Exception:
+                  detail = ""
+              print("::warning title=TestFlight · App ID::App Store Connect API: %s %s — включите руками: %s" % (e.code, detail[:300].replace("::", ": "), manual))
+          except Exception as e:
+              print("::warning title=TestFlight · App ID::не вышло (%s) — включите руками: %s" % (type(e).__name__, manual))
+          PY
       - name: Xcode 26 (App Store принимает сборки с iOS 26 SDK)
         run: |
           X=$(ls -d /Applications/Xcode_26*.app /Applications/Xcode-26*.app 2>/dev/null | sort -V | tail -n 1)
@@ -122,6 +185,21 @@ jobs:
             exit 1
           fi
           echo "::notice title=TestFlight · архив::собран ($how)"
+      - name: Ссылки — Associated Domains в архиве (T16)
+        run: |
+          APP=build/CanastaCerca.xcarchive/Products/Applications/CanastaCerca.app
+          want=$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' Config/CanastaCerca.entitlements | grep -o 'applinks:[^ ]*')
+          ent() { codesign -d --entitlements - --xml "$APP" 2>/dev/null; }
+          if ! ent | grep -q 'applinks:'; then
+            # Запасной заход собирает архив без подписи — тогда без entitlements; ставим их подписью «для запуска локально»,
+            # экспорт берёт entitlements из неё
+            echo "в архиве нет entitlements — подписываю ad-hoc с Config/CanastaCerca.entitlements"
+            codesign --force --sign - --entitlements Config/CanastaCerca.entitlements --generate-entitlement-der "$APP"
+          fi
+          for d in $want; do
+            ent | grep -q "$d" || { echo "::error title=TestFlight · ссылки::в архиве нет $d — приложение не откроет ссылки canastacerca.com"; exit 1; }
+          done
+          echo "::notice title=TestFlight · ссылки::в архиве: $(echo $want)"
       - name: Загрузка в App Store Connect
         run: |
           set +e
@@ -139,6 +217,23 @@ jobs:
           </dict></plist>
           PLIST
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          # Сначала — подписанный .ipa без загрузки: проверяем, что Associated Domains (ссылки, T16) дожили до подписи App Store
+          sed 's#<string>upload</string>#<string>export</string>#' build/ExportOptions.plist > build/ExportCheck.plist
+          xcodebuild -exportArchive -archivePath build/CanastaCerca.xcarchive -exportOptionsPlist build/ExportCheck.plist \
+            -exportPath build/ipa "${AUTH[@]}" > build-export.log 2>&1
+          status=$?
+          if [ $status -ne 0 ]; then
+            msg=$(grep -iE "error" build-export.log | sort -u | head -n 25 | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            [ -n "$msg" ] || msg=$(tail -n 25 build-export.log | cut -c1-300 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}' | sed 's/::/: /g')
+            echo "::error title=TestFlight · подпись::${msg}%0AЕсли про associated-domains — у App ID ar.canastacerca включить Associated Domains (developer.apple.com → Identifiers)"
+            exit 1
+          fi
+          mkdir -p build/ipa/x && unzip -q -o build/ipa/*.ipa -d build/ipa/x
+          signed=$(codesign -d --entitlements - --xml build/ipa/x/Payload/CanastaCerca.app 2>/dev/null)
+          for d in $(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' Config/CanastaCerca.entitlements | grep -o 'applinks:[^ ]*'); do
+            grep -q "$d" <<<"$signed" || { echo "::error title=TestFlight · ссылки::в подписанном приложении нет $d — не загружаю (у App ID ar.canastacerca включить Associated Domains)"; exit 1; }
+          done
+          echo "::notice title=TestFlight · ссылки::подписано для App Store с $(grep -o 'applinks:[^<]*' <<<"$signed" | tr '\n' ' ')"
           xcodebuild -exportArchive -archivePath build/CanastaCerca.xcarchive -exportOptionsPlist build/ExportOptions.plist \
             -exportPath build/export "${AUTH[@]}" > build-upload.log 2>&1
           status=$?
@@ -161,6 +256,7 @@ jobs:
           path: |
             build-archive.log
             build-archive-adhoc.log
+            build-export.log
             build-upload.log
             build/export/*.plist
             build/export/*.log

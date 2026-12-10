@@ -36,6 +36,12 @@ struct ContentView: View {
         .fullScreenCover(item: $model.scan) { request in
             ScannerScreen(model: model, request: request)
         }
+        // Экран цены — на своём слое: два fullScreenCover на одном виде SwiftUI показывает ненадёжно
+        .background(
+            Color.clear.fullScreenCover(item: $model.priceRead) { request in
+                PriceReaderScreen(model: model, request: request)
+            }
+        )
         .alert(item: $model.alert) { item in
             if item.settingsButton {
                 return Alert(

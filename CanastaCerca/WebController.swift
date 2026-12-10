@@ -185,9 +185,15 @@ final class WebController: NSObject, ObservableObject {
         case "share":
             share(arg)
         case "scan":
-            model?.scanForSite { [weak self] code, unavailable in
+            // {price: true} — и цена ценника полки (T15): data {code, price, sure}; цены не нашлось — только code
+            model?.scanForSite(withPrice: arg["price"] as? Bool ?? false) { [weak self] code, price, unavailable in
                 if let code {
-                    self?.reply("scan", ok: true, data: ["code": code])
+                    var data: [String: Any] = ["code": code]
+                    if let price {
+                        data["price"] = price.value
+                        data["sure"] = price.sure
+                    }
+                    self?.reply("scan", ok: true, data: data)
                 } else if unavailable {
                     self?.reply("scan", ok: false, data: ["error": "unavailable"])
                 } else {
@@ -196,6 +202,15 @@ final class WebController: NSObject, ObservableObject {
             }
         case "openSettings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case "readPrice":
+            // T15: {gondola: true} — после сканера; ответ {price, edited, sure} или {error: 'unavailable' | 'denied'}
+            model?.readPriceForSite(gondola: arg["gondola"] as? Bool ?? false) { [weak self] price, edited, error in
+                if let price {
+                    self?.reply("readPrice", ok: true, data: ["price": price.value, "edited": edited, "sure": price.sure])
+                } else {
+                    self?.reply("readPrice", ok: false, data: error.map { ["error": $0] as [String: Any] } ?? [:])
+                }
+            }
         case "ready":
             // Сайт нарисовал каркас (W398): заставка уходит; rect — где логотип шапки (W419), без него — затухание
             splash.leave(SplashController.rect(arg["rect"]), site: webView)
@@ -245,6 +260,8 @@ final class WebController: NSObject, ObservableObject {
             "push": "off",
             "fontScale": Site.fontScale,
             "scan": Scanner.nativeAvailable,
+            // T15: scan({price: true}) читает и цену ценника (в Android — нет: там scan(), затем readPrice({gondola: true}))
+            "scanPrice": Scanner.nativeAvailable,
         ]
         let infoText = (try? JSONSerialization.data(withJSONObject: info)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         // location.host страницы: хост и порт, если он не стандартный (демо на localhost:3000)
@@ -260,9 +277,10 @@ final class WebController: NSObject, ObservableObject {
           window.CanastaApp = {
             info: function () { return INFO; },
             share: function (d) { post('share', d || {}); },
-            scan: function () { post('scan'); },
+            scan: function (o) { post('scan', o || {}); },
             haptic: function (k) { post('haptic', { kind: String(k || 'tap') }); },
             openSettings: function () { post('openSettings'); },
+            \(Scanner.nativeAvailable ? "readPrice: function (o) { post('readPrice', o || {}); }," : "")
             ready: function (info) {
               var r = info;
               if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } }

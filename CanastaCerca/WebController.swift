@@ -73,6 +73,7 @@ final class WebController: NSObject, ObservableObject {
     /// Первый запуск: адрес из сборки; ключ закрытого режима (?k=…) — если cookie с ним ещё нет.
     func start() {
         splash.ensure()
+        refreshConfig()
         guard webView.url == nil else { return }
         startURL { [weak self] url in self?.load(url) }
     }
@@ -165,9 +166,20 @@ final class WebController: NSObject, ObservableObject {
     @objc private func didEnterBackground() { backgroundSince = Date() }
 
     @objc private func willEnterForeground() {
+        refreshConfig()
         guard let since = backgroundSince, Date().timeIntervalSince(since) > 30 * 60, model?.dialogOpen == false else { return }
         backgroundSince = nil
         webView.reload()
+    }
+
+    /// Выключатели из /api/config (AppConfig, T17): поменялись — мост с новыми функциями со следующей загрузки страницы.
+    private func refreshConfig() {
+        AppConfig.refresh { [weak self] in
+            guard let self else { return }
+            let ucc = self.webView.configuration.userContentController
+            ucc.removeAllUserScripts()
+            ucc.addUserScript(WKUserScript(source: Self.bridgeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
     }
 
     // MARK: Мост window.CanastaApp (docs/specs/mobile.md §3.2)
@@ -190,7 +202,7 @@ final class WebController: NSObject, ObservableObject {
             share(arg)
         case "scan":
             // {price: true} — и цена ценника полки (T15): data {code, price, sure}; цены не нашлось — только code
-            model?.scanForSite(withPrice: arg["price"] as? Bool ?? false) { [weak self] code, price, unavailable in
+            model?.scanForSite(withPrice: (arg["price"] as? Bool ?? false) && AppConfig.flagOn("readPrice")) { [weak self] code, price, unavailable in
                 if let code {
                     var data: [String: Any] = ["code": code]
                     if let price {
@@ -207,7 +219,9 @@ final class WebController: NSObject, ObservableObject {
         case "openSettings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         case "readPrice":
-            // T15: {gondola: true} — после сканера; ответ {price, edited, sure} или {error: 'unavailable' | 'denied'}
+            // T15: {gondola: true} — после сканера; ответ {price, edited, sure} или {error: 'unavailable' | 'denied'}.
+            // Выключатель readPrice: false (T17) — сразу «нет», не дожидаясь новой страницы без функции
+            guard AppConfig.flagOn("readPrice") else { return reply("readPrice", ok: false, data: ["error": "unavailable"]) }
             model?.readPriceForSite(gondola: arg["gondola"] as? Bool ?? false) { [weak self] price, edited, error in
                 if let price {
                     self?.reply("readPrice", ok: true, data: ["price": price.value, "edited": edited, "sure": price.sure])
@@ -264,8 +278,9 @@ final class WebController: NSObject, ObservableObject {
             "push": "off",
             "fontScale": Site.fontScale,
             "scan": Scanner.nativeAvailable,
-            // T15: scan({price: true}) читает и цену ценника (в Android — нет: там scan(), затем readPrice({gondola: true}))
-            "scanPrice": Scanner.nativeAvailable,
+            // T15: scan({price: true}) читает и цену ценника (в Android — нет: там scan(), затем readPrice({gondola: true}));
+            // выключатель readPrice в /api/config (T17) убирает и это, и readPrice
+            "scanPrice": Scanner.nativeAvailable && AppConfig.flagOn("readPrice"),
         ]
         let infoText = (try? JSONSerialization.data(withJSONObject: info)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
         // location.host страницы: хост и порт, если он не стандартный (демо на localhost:3000)
@@ -284,7 +299,7 @@ final class WebController: NSObject, ObservableObject {
             scan: function (o) { post('scan', o || {}); },
             haptic: function (k) { post('haptic', { kind: String(k || 'tap') }); },
             openSettings: function () { post('openSettings'); },
-            \(Scanner.nativeAvailable ? "readPrice: function (o) { post('readPrice', o || {}); }," : "")
+            \(Scanner.nativeAvailable && AppConfig.flagOn("readPrice") ? "readPrice: function (o) { post('readPrice', o || {}); }," : "")
             ready: function (info) {
               var r = info;
               if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } }

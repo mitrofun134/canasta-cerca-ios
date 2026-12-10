@@ -70,6 +70,8 @@ final class AppModel: ObservableObject {
     /// На сайте открыта панель (<dialog>): нижняя панель приложения прячется, как меню сайта под панелью.
     @Published var dialogOpen = false
     @Published var keyboard = false
+    /// Сайт спрятал панель приложения — онбординг на весь экран (CanastaApp.tabs(false), T18). Новая страница — панель снова.
+    @Published var tabsHidden = false
     /// Заставка с Firu (T13, Splash.swift) на экране — с запуска до выхода по ready() сайта.
     @Published var splash = true
     /// Под splash.html — её кадр 0 картинкой (как LaunchScreen), пока splash.html не начала выход: без мигания на старте.
@@ -86,7 +88,7 @@ final class AppModel: ObservableObject {
     private var priceReply: ((PriceParser.Price?, Bool, String?) -> Void)?
 
     /// Во время выхода заставки панель уже на месте — под синим, который сворачивается в шапку.
-    var barVisible: Bool { !dialogOpen && !keyboard && !(splash && splashBackdrop) && !failed }
+    var barVisible: Bool { !dialogOpen && !keyboard && !tabsHidden && !(splash && splashBackdrop) && !failed }
 
     init() {
         web = WebController()
@@ -204,6 +206,12 @@ final class AppModel: ObservableObject {
         }
         if self.badge != badge { self.badge = badge }
         if ["es", "ru", "en"].contains(lang), self.lang != lang { self.lang = lang }
+    }
+
+    /// CanastaApp.tabs(show) (T18): false — спрятать нижнюю панель, true — вернуть.
+    func siteTabs(_ show: Bool) {
+        guard tabsHidden == show else { return }
+        withAnimation(.easeOut(duration: 0.18)) { tabsHidden = !show }
     }
 
     func pathChanged(_ path: String) {

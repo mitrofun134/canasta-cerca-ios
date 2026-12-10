@@ -196,6 +196,9 @@ final class WebController: NSObject, ObservableObject {
                 badge: (arg["badge"] as? NSNumber)?.intValue ?? 0,
                 lang: arg["lang"] as? String ?? "es"
             )
+        case "tabs":
+            // T18: tabs(false) — онбординг на весь экран, нижняя панель приложения уходит; tabs(true) — возвращается
+            model?.siteTabs(arg["show"] as? Bool ?? true)
         case "haptic":
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case "share":
@@ -293,12 +296,19 @@ final class WebController: NSObject, ObservableObject {
           if (!h) return;
           var INFO = \(jsString(infoText));
           function post(call, arg) { try { h.postMessage({ call: call, arg: arg || {} }); } catch (e) {} }
+          // T18: на какой странице сайт спрятал панель; ушёл с неё (переход внутри сайта) — панель вернуть самим
+          var hidPath = null;
           window.CanastaApp = {
             info: function () { return INFO; },
             share: function (d) { post('share', d || {}); },
             scan: function (o) { post('scan', o || {}); },
             haptic: function (k) { post('haptic', { kind: String(k || 'tap') }); },
             openSettings: function () { post('openSettings'); },
+            tabs: function (show) {
+              var s = show !== false;
+              hidPath = s ? null : location.pathname;
+              post('tabs', { show: s });
+            },
             \(Scanner.nativeAvailable && AppConfig.flagOn("readPrice") ? "readPrice: function (o) { post('readPrice', o || {}); }," : "")
             ready: function (info) {
               var r = info;
@@ -323,6 +333,7 @@ final class WebController: NSObject, ObservableObject {
             var cur = { dialog: !!document.querySelector('dialog[open]'), badge: badge, lang: lang };
             var key = JSON.stringify(cur);
             if (key !== last) { last = key; post('chrome', cur); }
+            if (hidPath !== null && location.pathname !== hidPath) { hidPath = null; post('tabs', { show: true }); }
           }
           function ready() {
             // Страницы без меню сайта (политика, условия): отступ снизу под панель приложения
@@ -380,6 +391,8 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         firstFrameTimer?.invalidate()
+        // Новая страница (не переход внутри сайта) — панель снова видна, даже если прежняя её спрятала (T18)
+        model?.siteTabs(true)
         // Заставка ждёт ready() сайта не дольше 8 с после первого кадра
         splash.siteCommitted(webView)
     }

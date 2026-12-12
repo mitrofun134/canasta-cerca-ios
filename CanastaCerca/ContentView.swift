@@ -42,6 +42,12 @@ struct ContentView: View {
                 PriceReaderScreen(model: model, request: request)
             }
         )
+        // Голос (T19): панель снизу — на своём слое, как камера цены
+        .background(
+            Color.clear.sheet(item: $model.listening) { request in
+                ListenScreen(model: model, request: request)
+            }
+        )
         .alert(item: $model.alert) { item in
             if item.settingsButton {
                 return Alert(

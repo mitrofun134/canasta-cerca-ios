@@ -82,10 +82,14 @@ final class AppModel: ObservableObject {
     @Published var alert: AlertItem?
     /// «Leer el precio de la góndola» на экране (T15, PriceReader.swift).
     @Published var priceRead: PriceRequest?
+    /// Панель голоса «Te escucho…» (T19, Listen.swift).
+    @Published var listening: ListenRequest?
 
     let web: WebController
     private var scanReply: ((String?, PriceParser.Price?, Bool) -> Void)?
     private var priceReply: ((PriceParser.Price?, Bool, String?) -> Void)?
+    private var listenReply: ((String?, String?) -> Void)?
+    private var listenID: UUID?
 
     /// Во время выхода заставки панель уже на месте — под синим, который сворачивается в шапку.
     var barVisible: Bool { !dialogOpen && !keyboard && !tabsHidden && !(splash && splashBackdrop) && !failed }
@@ -192,6 +196,30 @@ final class AppModel: ObservableObject {
     }
 
     /// Экран цены закрылся: цена (edited — «Corregir») или nil (отмена).
+    // MARK: Голос (T19)
+
+    /// Сайт попросил продиктовать (CanastaApp.listen): ответ — текст или ошибка (unavailable — распознавания этого языка
+    /// нет или оно сейчас недоступно, denied — микрофон или распознавание запрещены, nomatch — не разобрали). Новый вызов
+    /// отменяет прежний.
+    func listenForSite(lang: String, reply: @escaping (String?, String?) -> Void) {
+        listenReply?(nil, nil)
+        listenReply = nil
+        guard Voice.available(lang) else { return reply(nil, "unavailable") }
+        let request = ListenRequest(lang: lang)
+        listenReply = reply
+        listenID = request.id
+        listening = request
+    }
+
+    /// Панель закрылась: текст или nil (отмена). Ответ — только своей панели (прежнюю могли закрыть уже после новой).
+    func listenFinished(_ id: UUID, text: String?, error: String?) {
+        guard listenID == id else { return }
+        listenID = nil
+        listening = nil
+        listenReply?(text, error)
+        listenReply = nil
+    }
+
     func priceFinished(_ price: PriceParser.Price?, edited: Bool) {
         priceRead = nil
         priceReply?(price, edited, nil)

@@ -221,6 +221,18 @@ final class WebController: NSObject, ObservableObject {
             }
         case "openSettings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        case "listen":
+            // T19: {lang: 'es-AR' | 'ru-RU' | 'en-US'}; ответ {text} или {error: denied | unavailable | nomatch}.
+            // Выключатель — флаг listen в /api/config (§3.6)
+            guard AppConfig.flagOn("listen") else { return reply("listen", ok: false, data: ["error": "unavailable"]) }
+            let lang = (arg["lang"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? Voice.defaultLang
+            model?.listenForSite(lang: lang) { [weak self] text, error in
+                if let text {
+                    self?.reply("listen", ok: true, data: ["text": text])
+                } else {
+                    self?.reply("listen", ok: false, data: error.map { ["error": $0] as [String: Any] } ?? [:])
+                }
+            }
         case "readPrice":
             // T15: {gondola: true} — после сканера; ответ {price, edited, sure} или {error: 'unavailable' | 'denied'}.
             // Выключатель readPrice: false (T17) — сразу «нет», не дожидаясь новой страницы без функции
@@ -310,6 +322,7 @@ final class WebController: NSObject, ObservableObject {
               post('tabs', { show: s });
             },
             \(Scanner.nativeAvailable && AppConfig.flagOn("readPrice") ? "readPrice: function (o) { post('readPrice', o || {}); }," : "")
+            \(Voice.available() && AppConfig.flagOn("listen") ? "listen: function (o) { post('listen', o || {}); }," : "")
             ready: function (info) {
               var r = info;
               if (typeof r === 'string') { try { r = JSON.parse(r); } catch (e) { r = null; } }

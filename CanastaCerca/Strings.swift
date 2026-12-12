@@ -11,6 +11,7 @@ enum L: String {
     case cameraDeniedTitle, cameraDeniedMessage, openSettings
     case notifDeniedTitle, notifDeniedMessage
     case priceTitle, priceGondola, priceHint, priceCloser, priceAsk, priceYes, priceFix, priceSkip
+    case listenTitle, listenHint, listenDone, listenAgain, listenNoMatch, listenNoMatchHint, micDeniedTitle, micDeniedMessage, close
 }
 
 enum Strings {
@@ -49,6 +50,12 @@ enum Strings {
         .priceHint: "El precio grande del cartel de la góndola, dentro del marco",
         .priceCloser: "No lo leo bien — acercate un poco", .priceAsk: "¿%@?", .priceYes: "Sí", .priceFix: "Corregir",
         .priceSkip: "Seguir sin precio",
+        .listenTitle: "Te escucho…", .listenHint: "Decí tu lista: leche, yerba, 2 kilos de papa",
+        .listenDone: "Listo", .listenAgain: "Otra vez", .listenNoMatch: "No te escuché",
+        .listenNoMatchHint: "Hablá cerca del teléfono y probá otra vez",
+        .micDeniedTitle: "Hace falta el micrófono",
+        .micDeniedMessage: "Para dictar tu lista, permití el micrófono y el reconocimiento de voz para Canasta Cerca en Ajustes.",
+        .close: "Cerrar",
     ]
 
     private static let ru: [L: String] = [
@@ -81,6 +88,12 @@ enum Strings {
         .priceHint: "Крупная цена на ценнике полки — в рамку",
         .priceCloser: "Не получается прочитать — поднесите ближе", .priceAsk: "%@?", .priceYes: "Да", .priceFix: "Исправить",
         .priceSkip: "Без цены",
+        .listenTitle: "Слушаю…", .listenHint: "Скажите список: молоко, мате, 2 кг картошки",
+        .listenDone: "Готово", .listenAgain: "Ещё раз", .listenNoMatch: "Не расслышал",
+        .listenNoMatchHint: "Говорите ближе к телефону и попробуйте ещё раз",
+        .micDeniedTitle: "Нужен микрофон",
+        .micDeniedMessage: "Чтобы надиктовать список, разрешите Canasta Cerca микрофон и распознавание речи в настройках.",
+        .close: "Закрыть",
     ]
 
     private static let en: [L: String] = [
@@ -113,5 +126,11 @@ enum Strings {
         .priceHint: "The big price on the shelf tag, inside the frame",
         .priceCloser: "Can't read it — move closer", .priceAsk: "%@?", .priceYes: "Yes", .priceFix: "Correct",
         .priceSkip: "Continue without price",
+        .listenTitle: "Listening…", .listenHint: "Say your list: milk, yerba, 2 kilos of potatoes",
+        .listenDone: "Done", .listenAgain: "Try again", .listenNoMatch: "I didn’t catch that",
+        .listenNoMatchHint: "Speak close to the phone and try again",
+        .micDeniedTitle: "Microphone needed",
+        .micDeniedMessage: "To dictate your list, allow the microphone and speech recognition for Canasta Cerca in Settings.",
+        .close: "Close",
     ]
 }

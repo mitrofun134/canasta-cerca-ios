@@ -37,6 +37,10 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Usamos la cámara solo para leer el código de barras y el precio del cartel de la góndola. La imagen no sale de tu teléfono.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Usamos el micrófono solo cuando tocás 🎤 para dictar tu lista. No guardamos el audio.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Para pasar a texto lo que dictás. Lo hace el iPhone (o Apple, si el iPhone no puede solo); el audio no nos llega.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Para mostrarte los súper y los precios cerca tuyo. No guardamos tu ubicación.</string>
 	<key>UIApplicationSceneManifest</key>

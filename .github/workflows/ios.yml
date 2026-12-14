@@ -85,12 +85,20 @@ jobs:
         env:
           CC_OUT: ${{ github.workspace }}/ios-screens
         run: bash tools/ci-screens.sh build/Build/Products/Debug-iphonesimulator/CanastaCerca.app
+      # Путь человека в приложении (SelfCheck.swift, запуск с -ccCheck): заставка, мост, приветствие без панели (T18),
+      # пункты панели, <dialog>, ссылки (T16), ошибки JS. Не прошло — прогон красный, что именно — отметкой
+      - name: Проверка в симуляторе
+        if: env.HAS_WEB == 'true'
+        env:
+          CC_OUT: ${{ github.workspace }}/ios-check
+        run: bash tools/ci-check.sh build/Build/Products/Debug-iphonesimulator/CanastaCerca.app
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ios-screens
           path: |
             ios-screens
+            ios-check
             build.log
           retention-days: 14
           if-no-files-found: ignore

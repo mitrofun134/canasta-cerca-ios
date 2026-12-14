@@ -111,6 +111,9 @@ final class AppModel: ObservableObject {
     func t(_ key: L) -> String { Strings.get(key, lang) }
 
     func start() {
+        #if DEBUG
+        SelfCheck.prepare(web) // проверка в симуляторе (-ccCheck): ловушка ошибок JS — до загрузки сайта
+        #endif
         web.start()
         if let path = Router.shared.pending {
             Router.shared.pending = nil
@@ -126,6 +129,7 @@ final class AppModel: ObservableObject {
                 if screen == "scan" { self?.scan = ScanRequest(fromSite: false) }
             }
         }
+        SelfCheck.start(self) // проверка в симуляторе: tools/ci-check.sh, запуск с -ccCheck
         #endif
     }
 
@@ -148,6 +152,14 @@ final class AppModel: ObservableObject {
                 web.go(path)
             }
         }
+    }
+
+    /// Наша ссылка canastacerca.com (Universal Links, T16): путь и параметры ссылки — в сайт. Чужие адреса — мимо.
+    func openLink(_ url: URL) {
+        guard url.host?.lowercased() == Site.linkHost else { return }
+        var path = url.path.isEmpty ? "/" : url.path
+        if let q = url.query { path += "?\(q)" }
+        open(path)
     }
 
     /// Раздел сайта из «Más», уведомления или ссылки.

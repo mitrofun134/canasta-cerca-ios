@@ -179,8 +179,22 @@ final class WebController: NSObject, ObservableObject {
             let ucc = self.webView.configuration.userContentController
             ucc.removeAllUserScripts()
             ucc.addUserScript(WKUserScript(source: Self.bridgeScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            #if DEBUG
+            self.debugScripts.forEach { ucc.addUserScript(WKUserScript(source: $0, injectionTime: .atDocumentStart, forMainFrameOnly: true)) }
+            #endif
         }
     }
+
+    #if DEBUG
+    /// Скрипты проверки в симуляторе (SelfCheck): с первой строки каждой страницы, переживают пересборку моста.
+    private var debugScripts: [String] = []
+
+    func addDebugScript(_ source: String) {
+        debugScripts.append(source)
+        webView.configuration.userContentController.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    #endif
 
     // MARK: Мост window.CanastaApp (docs/specs/mobile.md §3.2)
 

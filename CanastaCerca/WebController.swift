@@ -217,7 +217,12 @@ final class WebController: NSObject, ObservableObject {
         refreshConfig()
         guard let since = backgroundSince, Date().timeIntervalSince(since) > 30 * 60, model?.dialogOpen == false else { return }
         backgroundSince = nil
-        webView.reload()
+        // Окно поверх страницы, не <dialog> (приветствие, «Modo cocina», поиск, фильтры), или курсор в поле — не трогаем:
+        // перезагрузка закрыла бы его вместе с выбранным (как CAN_RELOAD на Android, 16.12)
+        webView.evaluateJavaScript(Self.canReload) { [weak self] result, _ in
+            let ok = (result as? Bool) == true
+            Task { @MainActor in if ok { self?.webView.reload() } }
+        }
     }
 
     /// Выключатели из /api/config (AppConfig, T17): поменялись — мост с новыми функциями со следующей загрузки страницы.
@@ -262,6 +267,14 @@ final class WebController: NSObject, ObservableObject {
         "if((s.overflowX==='auto'||s.overflowX==='scroll')&&el.scrollWidth>el.clientWidth+1)return false;" +
         "if((s.overflowY==='auto'||s.overflowY==='scroll')&&el.scrollHeight>el.clientHeight+1)return false;}" +
         "return true;}catch(e){return false;}})"
+
+    /// Можно ли перезагрузить страницу сейчас — тот же код, что CAN_RELOAD в Android: нет <dialog>, курсора в поле и
+    /// слоя поверх страницы (он всегда запирает прокрутку: onb-lock, ck-on, srch-on, cm-lock, map-big-on).
+    static let canReload =
+        "(function(){var d=document,a=d.activeElement,t=a&&a.tagName,b=d.body;" +
+        "var oh=function(e){if(!e)return false;var s=getComputedStyle(e);return s.overflowY==='hidden'||s.overflow==='hidden';};" +
+        "return !d.querySelector('dialog[open]')&&!oh(d.documentElement)&&!oh(b)&&" +
+        "!(t==='INPUT'||t==='TEXTAREA'||t==='SELECT'||(a&&a.isContentEditable));})()"
 
     // MARK: Мост window.CanastaApp (docs/specs/mobile.md §3.2)
 

@@ -20,7 +20,7 @@ enum Strings {
     }
 
     private static let es: [L: String] = [
-        .offers: "Ofertas", .catalog: "Catálogo", .scan: "Escanear", .basket: "Canasta", .more: "Más",
+        .offers: "Ofertas", .catalog: "Categorías", .scan: "Escanear", .basket: "Canasta", .more: "Más",
         .recipes: "Recetas", .week: "¿Qué día conviene?", .savings: "Mi ahorro", .payments: "Con qué pagás",
         .yourData: "Tus datos y ayuda",
         .reminderHeader: "Recordatorio",
@@ -52,7 +52,7 @@ enum Strings {
     ]
 
     private static let ru: [L: String] = [
-        .offers: "Скидки", .catalog: "Каталог", .scan: "Скан", .basket: "Корзина", .more: "Ещё",
+        .offers: "Скидки", .catalog: "Категории", .scan: "Скан", .basket: "Корзина", .more: "Ещё",
         .recipes: "Рецепты", .week: "Какой день выгоднее", .savings: "Моя экономия", .payments: "Чем я плачу",
         .yourData: "Мои данные и помощь",
         .reminderHeader: "Напоминание",
@@ -84,7 +84,7 @@ enum Strings {
     ]
 
     private static let en: [L: String] = [
-        .offers: "Deals", .catalog: "Catalog", .scan: "Scan", .basket: "Basket", .more: "More",
+        .offers: "Deals", .catalog: "Categories", .scan: "Scan", .basket: "Basket", .more: "More",
         .recipes: "Recipes", .week: "Which day is best", .savings: "My savings", .payments: "How I pay",
         .yourData: "Your data and help",
         .reminderHeader: "Reminder",

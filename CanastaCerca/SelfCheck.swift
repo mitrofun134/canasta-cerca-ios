@@ -8,7 +8,8 @@ import WebKit
 ///   (скрипт снимает, приложение ждёт 2,5 с); «CC: check done <прошло>/<всего>» — конец.
 /// Что проверяет: заставка уходит, мост window.CanastaApp и info(), приветствие на весь экран без нижней панели и
 /// «Ahora no» (T18, W450), пункты панели ведут в разделы, <dialog> сайта прячет панель, tabs(false) и уход со страницы,
-/// ссылки canastacerca.com в открытом приложении и с нуля (параметры ссылки не теряются, T16), ошибки JS на страницах.
+/// «потянуть — обновить» только где можно (T20), подпись «Categorías» (T22), ссылки canastacerca.com в открытом
+/// приложении и с нуля (параметры ссылки не теряются, T16), ошибки JS на страницах.
 /// Только в debug-сборке: в TestFlight и App Store этого кода нет.
 @MainActor
 final class SelfCheck {
@@ -80,6 +81,7 @@ final class SelfCheck {
         await tabsAndPages()
         await dialog()
         await tabsBackOnNewPage()
+        await pullAndTitles()
         await links()
 
         let errs = await json("JSON.parse(sessionStorage.getItem('ccErr')||'[]')") as? [String] ?? []
@@ -122,6 +124,8 @@ final class SelfCheck {
         guard shown else { return }
         let hidden = await wait(3) { self.model.tabsHidden && !self.model.barVisible }
         check("T18: под приветствием нижней панели приложения нет", hidden, "tabsHidden: \(model.tabsHidden), barVisible: \(model.barVisible)")
+        let pullOnb = await pull(40, 300)
+        check("T20: под приветствием «потянуть — обновить» нельзя", !pullOnb, "страница разрешила жест")
         await shot("onb-1")
 
         await click("#onb-app [data-onb=later]")
@@ -163,10 +167,27 @@ final class SelfCheck {
         _ = await json("(function(){var d=document.getElementById('dlg-loc');if(d&&!d.open)d.showModal();return !!d})()")
         let hid = await wait(5) { self.model.dialogOpen && !self.model.barVisible }
         check("<dialog> сайта открыт — панели приложения нет", hid, "dialogOpen: \(model.dialogOpen), barVisible: \(model.barVisible)")
+        let pullDlg = await pull(40, 300)
+        check("T20: в открытой панели сайта «потянуть — обновить» нельзя", !pullDlg, "страница разрешила жест")
         await shot("dialog")
         _ = await json("(function(){var d=document.querySelector('dialog[open]');if(d)d.close();return true})()")
         let back = await wait(5) { !self.model.dialogOpen && self.model.barVisible }
         check("<dialog> закрыт — панель приложения на месте", back, "dialogOpen: \(model.dialogOpen), barVisible: \(model.barVisible)")
+    }
+
+    /// T20: на обычной странице в самом верху «потянуть — обновить» можно (проверка не запретила жест совсем); T22 — подпись.
+    private func pullAndTitles() async {
+        model.open("/privacidad")
+        let ok = await wait(10) { await self.isTrue("location.pathname==='/privacidad'&&document.readyState==='complete'") }
+        _ = await json("(scrollTo(0,0),true)")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let pullPlain = await pull(40, 200)
+        check("T20: на обычной странице в самом верху «потянуть» можно", ok && pullPlain, "страница открылась: \(ok), жест: \(pullPlain)")
+        let content = web.scrollView.subviews.first { String(describing: type(of: $0)).hasPrefix("WKContent") }
+        let cls = content.map { NSStringFromClass(type(of: $0)) } ?? "нет WKContentView"
+        check("T21: панели «˄ ˅ ✓» над клавиатурой нет (свой класс вида страницы)", cls.hasSuffix("_CCNoAccessory") && content?.inputAccessoryView == nil, cls)
+        let title = model.t(AppTab.catalog.title)
+        check("T22: вкладка панели — «Categorías»", model.lang != "es" || title == "Categorías", "«\(title)»")
     }
 
     /// T18: tabs(false) прячет панель; сайт ушёл на другую страницу — панель возвращается сама.
@@ -236,6 +257,11 @@ final class SelfCheck {
         }
         guard let text, let data = text.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+    }
+
+    /// Разрешила бы страница «потянуть — обновить» из точки (x, y) — тот же вызов, что в WebController.panned (T20).
+    private func pull(_ x: Double, _ y: Double) async -> Bool {
+        await isTrue("\(WebController.pullCheck)(\(x),\(y))")
     }
 
     private func isTrue(_ expr: String) async -> Bool {

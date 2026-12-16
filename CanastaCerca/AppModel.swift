@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Пять разделов нижней панели. Как меню сайта на телефоне (Ofertas, Catálogo, Escanear, Recetas, Canasta), только
+/// Пять разделов нижней панели. Как меню сайта на телефоне (Ofertas, Categorías, Escanear, Recetas, Canasta), только
 /// «Recetas» — первым пунктом в «Más»: там же — неделя, «Mi ahorro», способы оплаты и настройки приложения.
 enum AppTab: String, CaseIterable, Identifiable {
     case offers, catalog, scan, basket, more

@@ -55,6 +55,9 @@ final class WebController: NSObject, ObservableObject {
 
         refresh.addTarget(self, action: #selector(pulled), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
+        // T20: можно ли тянуть — спрашиваем страницу в момент касания (как PULL_OK на Android)
+        webView.scrollView.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
+        KeyboardBar.hide(in: webView) // T21: без панели «˄ ˅ ✓» над клавиатурой
 
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
             Task { @MainActor in
@@ -134,7 +137,52 @@ final class WebController: NSObject, ObservableObject {
     }
 
     @objc private func pulled() {
-        if model?.failed == true { retry() } else { webView.reload() }
+        if model?.failed == true { return retry() }
+        // T20: в открытой панели сайта, под листом или приветствием, в поле или на карусели — не обновляем: страница
+        // перезагрузилась бы вместе с тем, что человек отмечает (запись ГД на iPhone mini 16.12, 2:19: пропали 5 способов)
+        guard pullOK, model?.dialogOpen != true else {
+            refresh.endRefreshing()
+            return
+        }
+        webView.reload()
+    }
+
+    /// Ответ страницы на касание этого жеста (T20): пока ответа нет — нельзя.
+    private var pullOK = false
+
+    /// T20 (`docs/specs/iphone-mini-2026-12-16.md` §2.7 п. 1, `mobile.md` §3.2): «потянуть — обновить» — только когда
+    /// страница в самом верху, нет открытой панели (<dialog>), прокрутка страницы не заперта (лист, приветствие на весь
+    /// экран), палец не в поле, не на карусели, не на карте и не в области со своей прокруткой. Решает страница (pullCheck,
+    /// тот же код, что PULL_OK на Android) в момент касания; нельзя — индикатор на этот жест снимаем совсем.
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            pullOK = false
+            guard model?.failed != true, Site.isSite(webView.url) else { return }
+            if model?.dialogOpen == true { return hideRefresh() }
+            let scroll = webView.scrollView
+            let p = pan.location(in: webView)
+            let z = max(scroll.zoomScale, 0.01)
+            let x = p.x / z, y = (p.y - scroll.adjustedContentInset.top) / z
+            webView.evaluateJavaScript("\(Self.pullCheck)(\(x),\(y))") { [weak self] result, _ in
+                let ok = (result as? Bool) == true
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.pullOK = ok
+                    if !ok { self.hideRefresh() }
+                }
+            }
+        case .ended, .cancelled, .failed:
+            // Следующий жест — снова с индикатором (если этот не обновляет страницу прямо сейчас)
+            if webView.scrollView.refreshControl == nil { webView.scrollView.refreshControl = refresh }
+        default:
+            break
+        }
+    }
+
+    private func hideRefresh() {
+        guard !refresh.isRefreshing, webView.scrollView.refreshControl != nil else { return }
+        webView.scrollView.refreshControl = nil
     }
 
     private func watchFirstFrame() {
@@ -195,6 +243,25 @@ final class WebController: NSObject, ObservableObject {
             WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
     #endif
+
+    /// Можно ли «потянуть — обновить» из точки касания (x, y в CSS px) — тот же код, что PULL_OK в Android
+    /// (`MainActivity.kt`, T3): страница в самом верху, нет открытой панели (<dialog>), страница не увеличена пальцами,
+    /// прокрутка страницы не заперта (лист, приветствие), под пальцем нет карусели, карты, поля ввода, своей прокрутки и
+    /// touch-action без вертикали. Меняется — в обоих приложениях сразу.
+    static let pullCheck =
+        "(function(x,y){try{var d=document,se=d.scrollingElement||d.documentElement,b=d.body,vv=window.visualViewport;" +
+        "if(!b||window.scrollY>0||(se&&se.scrollTop>0)||d.querySelector('dialog[open]'))return false;" +
+        "if(vv&&vv.width*1.02<d.documentElement.clientWidth)return false;" +
+        "var oh=function(e){var s=getComputedStyle(e);return s.overflowY==='hidden'||s.overflow==='hidden';};" +
+        "if(oh(b)||oh(d.documentElement))return false;" +
+        "for(var el=d.elementFromPoint(x,y);el&&el!==b&&el!==d.documentElement;el=el.parentElement){" +
+        "var t=el.tagName;if(t==='CANVAS'||t==='INPUT'||t==='TEXTAREA'||t==='SELECT'||el.isContentEditable)return false;" +
+        "var c=el.classList;if(c&&(c.contains('maplibregl-map')||c.contains('leaflet-container')))return false;" +
+        "var s=getComputedStyle(el),ta=s.touchAction||'';" +
+        "if(ta==='none'||(ta.indexOf('pan-x')>=0&&ta.indexOf('pan-y')<0))return false;" +
+        "if((s.overflowX==='auto'||s.overflowX==='scroll')&&el.scrollWidth>el.clientWidth+1)return false;" +
+        "if((s.overflowY==='auto'||s.overflowY==='scroll')&&el.scrollHeight>el.clientHeight+1)return false;}" +
+        "return true;}catch(e){return false;}})"
 
     // MARK: Мост window.CanastaApp (docs/specs/mobile.md §3.2)
 
@@ -418,6 +485,7 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         firstFrameTimer?.invalidate()
+        KeyboardBar.hide(in: webView) // T21: вид страницы мог смениться (новый процесс страницы)
         // Новая страница (не переход внутри сайта) — панель снова видна, даже если прежняя её спрятала (T18)
         model?.siteTabs(true)
         // Заставка ждёт ready() сайта не дольше 8 с после первого кадра

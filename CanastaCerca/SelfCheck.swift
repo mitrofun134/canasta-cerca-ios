@@ -111,7 +111,9 @@ final class SelfCheck {
         let inAppRaw = await json("typeof inApp==='function'?[inApp(),appInfo()]:'нет inApp'")
         check("сайт видит приложение: inApp(), appInfo().platform", inApp, "\(inAppRaw ?? "нет ответа")")
         let menuHidden = await isTrue("(function(){var t=document.querySelector('.tabbar');return !t||getComputedStyle(t).visibility==='hidden'})()")
-        check("меню сайта (.tabbar) спрятано — внизу панель приложения", menuHidden && model.barVisible,
+        // Сама панель приложения здесь ещё может быть спрятана: при первом запуске сверху уже приветствие (T18) — её
+        // возвращение проверяет onboarding() («приветствие закрыто — панель вернулась»)
+        check("меню сайта (.tabbar) спрятано — на его месте панель приложения", menuHidden,
               "меню сайта спрятано: \(menuHidden), barVisible: \(model.barVisible), tabsHidden: \(model.tabsHidden)")
         _ = await json("(CanastaApp.haptic('tap'),true)") // без ответа; в симуляторе не чувствуется — только «не падает»
     }

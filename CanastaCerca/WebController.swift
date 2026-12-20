@@ -115,7 +115,9 @@ final class WebController: NSObject, ObservableObject {
         }
         // then — что сделать на странице после перехода (например, прокрутить к «Borrar mis datos»)
         let then = follow.map { "setTimeout(function(){try{\($0)}catch(e){}},700);" } ?? ""
-        let js = "(function(p){if(typeof navigate==='function'&&document.querySelector('.tabbar')){navigate(p);scrollTo(0,0);\(then)return true}location.assign(p);return false})(\(jsString(path)))"
+        // T25: высоту страницы решает сайт (W569): вкладка возвращает на место, где человек был в этом разделе, новая
+        // страница по ссылке — сверху. Сами наверх не прокручиваем; повторное нажатие на открытую вкладку — scrollToTop()
+        let js = "(function(p){if(typeof navigate==='function'&&document.querySelector('.tabbar')){navigate(p);\(then)return true}location.assign(p);return false})(\(jsString(path)))"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
